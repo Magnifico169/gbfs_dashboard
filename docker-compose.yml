@@ -36,6 +36,17 @@ services:
         condition: service_healthy
     environment: *pg
 
+  registry:
+    <<: *app
+    command: ["python", "-m", "app.registry"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      <<: *pg
+      DB_ROLE: app_admin
+    restart: unless-stopped
+
   ingest:
     <<: *app
     command: ["python", "-m", "app.worker"]

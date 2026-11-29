@@ -1,0 +1,43 @@
+{
+  "date": "2026-11-29",
+  "environment": {
+    "postgres": 18,
+    "locust": "2.47.0",
+    "api_workers": 2,
+    "cpu_visible": 32,
+    "wsl_memory_mib": 5923,
+    "systems": 4,
+    "stations_per_system": 2500,
+    "daily_rollups_per_system": 365,
+    "duration_s": 45,
+    "think_time_s": [
+      5,
+      30
+    ]
+  },
+  "registry": {
+    "csv_rows": 1286,
+    "public": 1281,
+    "auth_required": 5
+  },
+  "runs": [
+    {
+      "users": 1000,
+      "spawn_per_s": 100,
+      "requests": 2840,
+      "http_503": 0,
+      "rps": 63.45,
+      "p95_ms": 970,
+      "p99_ms": 1300
+    },
+    {
+      "users": 10000,
+      "spawn_per_s": 1000,
+      "requests": 28207,
+      "http_503": 7038,
+      "rps": 619.71,
+      "p95_ms": 1200,
+      "p99_ms": 1500
+    }
+  ]
+}

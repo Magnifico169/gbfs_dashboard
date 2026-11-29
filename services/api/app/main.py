@@ -16,6 +16,7 @@ from app.core.config.settings import get_settings
 from app.core.database import get_database
 from app.services.dashboard import ReadCapacityError, ReadService
 from app.services.stream import StreamService
+from app.web import admin
 from app.web import routes as web
 from app.web.security import BrowserSecurityMiddleware
 
@@ -40,6 +41,7 @@ def create_app() -> FastAPI:
     app.add_middleware(BrowserSecurityMiddleware)
     app.mount("/static", StaticFiles(directory=Path(web.__file__).parent / "static"), name="static")
     app.include_router(web.router)
+    app.include_router(admin.router)
     app.include_router(auth.router)
     app.include_router(accounts.router)
     app.include_router(health.router)
@@ -77,6 +79,12 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(IntegrityError)
     async def conflict(request: Request, exc: IntegrityError):
+        if web.is_browser(request):
+            return web.error_page(
+                request=request,
+                status=409,
+                code="Запись с такими данными уже существует или используется",
+            )
         return JSONResponse({"detail": "conflict"}, status_code=409)
 
     @app.exception_handler(SQLAlchemyError)

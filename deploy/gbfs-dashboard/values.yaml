@@ -1,0 +1,14 @@
+images:
+  app: gbfs-app:dev
+  analytics: gbfs-analytics:dev
+  pullPolicy: IfNotPresent
+database:
+  host: postgres
+  port: 5432
+  name: gbfs
+  user: gbfs
+# Создаётся до helm install. Ключи PGPASSWORD и AUTH_SECRET.
+existingSecret: gbfs-dashboard
+apiReplicas: 2
+shards: 2
+ingestConcurrency: 8

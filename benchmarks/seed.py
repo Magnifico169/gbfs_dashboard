@@ -1,5 +1,6 @@
 """Синтетический набор M2; запускать с PG* отдельной тестовой базы."""
 
+import os
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -12,7 +13,7 @@ from app.repositories.station_state import StationStateRepository
 from app.schemas.gbfs import StationStatusRow
 from app.services.ingestion import IngestService
 
-SYSTEM = "m2_benchmark"
+SYSTEM = os.environ.get("BENCH_SYSTEM", "m2_benchmark")
 now = datetime.now(UTC)
 database = get_database()
 info = [

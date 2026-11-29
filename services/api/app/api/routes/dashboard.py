@@ -3,6 +3,7 @@
 import asyncio
 import time
 from datetime import datetime, timedelta
+from itertools import islice
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -55,17 +56,26 @@ async def stations(
     region_id: str | None = None,
 ):
     snapshot = await request.app.state.reads.snapshot(system_id, access)
-    rows = [
-        row
-        for row in snapshot["stations"]
-        if row["station_id"] > after and (region_id is None or row.get("region_id") == region_id)
-    ]
-    return JSONResponse(
-        {
-            **snapshot,
-            "stations": rows[:limit],
-            "next_after": rows[limit - 1]["station_id"] if len(rows) > limit else None,
-        }
+
+    def render_page():
+        matches = (
+            row
+            for row in snapshot["stations"]
+            if row["station_id"] > after
+            and (region_id is None or row.get("region_id") == region_id)
+        )
+        rows = list(islice(matches, limit + 1))
+        return JSONResponse(
+            content={
+                **snapshot,
+                "stations": rows[:limit],
+                "next_after": rows[limit - 1]["station_id"] if len(rows) > limit else None,
+            }
+        )
+
+    return await request.app.state.reads.read(
+        key=(system_id, "station-page", access, snapshot["as_of"], region_id, after, limit),
+        loader=render_page,
     )
 
 

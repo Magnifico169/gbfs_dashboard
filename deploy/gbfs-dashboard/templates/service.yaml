@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "gbfs.name" . }}-api
+spec:
+  selector: {app: {{ include "gbfs.name" . }}-api}
+  ports: [{name: http, port: 8000, targetPort: http}]
