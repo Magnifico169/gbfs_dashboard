@@ -143,7 +143,7 @@ main <- function() {
   }
   DBI::dbGetQuery(con, "select pg_notify('snapshot_ready', $1)",
                   params = list(as.character(jsonlite::toJSON(list(system_id = demo_id),
-                                                             auto_unbox = TRUE))))
+                                                              auto_unbox = TRUE))))
   invisible(NULL)
 }
 
