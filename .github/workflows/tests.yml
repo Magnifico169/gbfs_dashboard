@@ -6,6 +6,13 @@ on:
 permissions:
   contents: read
 jobs:
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint --strict deploy/gbfs-dashboard
+      - run: helm template ci deploy/gbfs-dashboard --set shards=3 > /dev/null
   integration:
     runs-on: ubuntu-latest
     services:

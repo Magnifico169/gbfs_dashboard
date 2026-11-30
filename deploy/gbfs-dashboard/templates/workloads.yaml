@@ -1,0 +1,13 @@
+{{- $app := .Values.images.app -}}
+{{- if or (lt (int .Values.shards) 1) (lt (int .Values.apiReplicas) 1) -}}
+{{- fail "shards and apiReplicas must be positive" -}}
+{{- end -}}
+{{ include "gbfs.deployment" (dict "root" . "component" "api" "kind" "api" "replicas" .Values.apiReplicas "image" $app) }}
+---
+{{ include "gbfs.deployment" (dict "root" . "component" "registry" "kind" "registry" "replicas" 1 "image" $app "command" (list "python" "-m" "app.registry")) }}
+{{- range $index := until (int .Values.shards) }}
+---
+{{ include "gbfs.deployment" (dict "root" $ "component" (printf "ingest-%d" $index) "kind" "ingest" "replicas" 1 "image" $app "command" (list "python" "-m" "app.worker") "shard" $index) }}
+---
+{{ include "gbfs.deployment" (dict "root" $ "component" (printf "analytics-%d" $index) "kind" "analytics" "replicas" 1 "image" $.Values.images.analytics "shard" $index) }}
+{{- end }}

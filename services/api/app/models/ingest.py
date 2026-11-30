@@ -19,8 +19,16 @@ from app.models.base import Base, Entity
 INGEST_STATUSES = ", ".join(f"'{status.value}'" for status in IngestStatus)
 
 
+class HostCooldown(Base):
+    __tablename__ = "host_cooldown"
+    __table_args__ = {"schema": "app"}
+
+    hostname: Mapped[str] = mapped_column(Text, primary_key=True)
+    retry_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class SystemSetting(Base):
-    """Настройки систем: пишет админка, приём только читает."""
+    """Настройки систем: администратор и синхронизация каталога пишут под app_admin."""
 
     __tablename__ = "system_setting"
     __table_args__ = (
@@ -29,6 +37,8 @@ class SystemSetting(Base):
     )
 
     system_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    # NULL — локальная запись, отсутствующая в каталоге MobilityData.
+    registry_status: Mapped[str | None] = mapped_column(Text)
     discovery_url: Mapped[str] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     # None — использовать POLL_TIMEOUT_S; успешный опрос учитывает TTL фида
@@ -39,6 +49,7 @@ class IngestRun(Entity):
     __tablename__ = "ingest_run"
     __table_args__ = (
         CheckConstraint(f"status in ({INGEST_STATUSES})", name="ingest_run_status"),
+        Index("ix_ingest_run_started_brin", "started_at", postgresql_using="brin"),
         Index("ix_ingest_run_system_feed_started", "system_id", "feed", text("started_at desc")),
         {"schema": "app"},
     )

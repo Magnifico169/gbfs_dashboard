@@ -5,7 +5,7 @@ compose, и локальной разработке.
 
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     poll_timeout_s: int = Field(30, gt=0)
     reference_refresh_s: int = 3600
     worker_tick_s: float = 1.0
+    registry_refresh_s: int = Field(86400, ge=60)
+    shard_count: int = Field(1, ge=1)
+    shard_index: int = Field(0, ge=0)
+    ingest_concurrency: int = Field(8, ge=1, le=64)
     partitions_days_ahead: int = 2
     electric_propulsion_types: frozenset[str] = frozenset({"electric_assist", "electric"})
 
@@ -65,6 +69,12 @@ class Settings(BaseSettings):
     # Приложение
     log_level: str = "INFO"
     app_title: str = "GBFS Dashboard"
+
+    @model_validator(mode="after")
+    def validate_shard(self):
+        if self.shard_index >= self.shard_count:
+            raise ValueError("SHARD_INDEX должен быть меньше SHARD_COUNT")
+        return self
 
     @property
     def database_url(self) -> URL:

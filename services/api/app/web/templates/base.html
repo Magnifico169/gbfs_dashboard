@@ -19,7 +19,7 @@
         <a class="skip" href="#main">К содержимому</a>
         <header class="topbar">
             <a class="brand" href="/">GB<span>FS</span> <small>МОБИЛЬНОСТЬ ГОРОДА</small></a>
-        {% if user %}<nav aria-label="Разделы">{% if user.role != "manager" %}<a href="/ui/operator">Оператор</a>{% endif %}{% if user.role != "operator" %}<a href="/ui/manager">Аналитика</a>{% endif %}</nav><form action="/ui/logout" method="post"><span class="role">{{ {'operator':'Оператор','manager':'Менеджер','admin':'Администратор'}[user.role] }}</span> <button class="quiet" type="submit">Выйти</button></form>{% endif %}</header>
+        {% if user %}<nav aria-label="Разделы">{% if user.role != "manager" %}<a href="/ui/operator">Оператор</a>{% endif %}{% if user.role != "operator" %}<a href="/ui/manager">Аналитика</a>{% endif %}{% if user.role == 'admin' %}<a href="/ui/admin">Администрирование</a>{% endif %}</nav><form action="/ui/logout" method="post"><span class="role">{{ {'operator':'Оператор','manager':'Менеджер','admin':'Администратор'}[user.role] }}</span> <button class="quiet" type="submit">Выйти</button></form>{% endif %}</header>
         <div id="connection" role="status" hidden></div>
         <div id="request-error" role="alert" hidden></div>
         <main id="main">

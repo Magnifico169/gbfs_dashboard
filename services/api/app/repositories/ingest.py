@@ -3,7 +3,7 @@
 import logging
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session
 
 from app.enums import IngestStatus
@@ -14,8 +14,16 @@ class IngestRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def enabled_systems(self) -> list[SystemSetting]:
-        return list(self.session.scalars(select(SystemSetting).where(SystemSetting.enabled)))
+    def enabled_systems(self, shard_count: int = 1, shard_index: int = 0) -> list[SystemSetting]:
+        query = select(SystemSetting).where(
+            SystemSetting.enabled,
+            or_(SystemSetting.registry_status.is_(None), SystemSetting.registry_status == "public"),
+        )
+        if shard_count > 1:
+            query = query.where(
+                text("(hashtextextended(system_id, 0) & 9223372036854775807) % :count = :idx")
+            ).params(count=shard_count, idx=shard_index)
+        return list(self.session.scalars(query))
 
     def log_run(
         self,
@@ -39,6 +47,7 @@ class IngestRepository:
                 finished_at=datetime.now(UTC),
                 status=status.value,
                 http_status=http_status,
+                error=error,
                 rows_in=rows_in,
                 rows_written=rows_written,
                 rows_quarantined=rows_quarantined,

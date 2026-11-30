@@ -1,0 +1,265 @@
+{% extends "base.html" %}
+{% set sections = [('ingest', '', 'Приём'), ('quarantine', '/quarantine', 'Карантин'), ('systems', '/systems', 'Системы'), ('storage', '/storage', 'Хранилище'), ('users', '/users', 'Пользователи'), ('zones', '/zones', 'Зоны'), ('audit', '/audit', 'Журнал действий')] %}
+{% set roles = {"operator": "Оператор", "manager": "Менеджер", "admin": "Администратор"} %}
+{% set statuses = {"ok": "Успех", "not_modified": "Без изменений", "error": "Ошибка"} %}
+{% set registry = {
+    "public": "Открытая",
+    "auth_required": "Требуется ключ",
+    "invalid_url": "Некорректный адрес",
+    "removed": "Удалена из реестра"
+} %}
+{% macro time(value) %}{{ value.isoformat()|clock if value else '—' }}{% endmacro %}
+{% macro age(value) %}{{ ((now - value).total_seconds() / 60)|round(1) if value else '—' }}{% endmacro %}
+{% macro filter_system() %}
+    <label>
+        Система
+        <input name="system_id" value="{{ system_id }}" placeholder="Все системы">
+    </label>
+{% endmacro %}
+{% macro system_picker() %}
+    {% if systems %}
+        <form method="get" class="filters">
+            <label>Система <select name="system_id">{% for id in systems %}<option {% if id == system_id %}selected{% endif %}>{{ id }}</option>{% endfor %}</select></label>
+            <button>Выбрать</button>
+        </form>
+{% else %}<p>Справочники систем ещё не загружены.</p>{% endif %}
+{% endmacro %}
+{% macro role_select(value) %}
+    <label>Роль <select name="role">{% for key, label in roles.items() %}<option value="{{ key }}" {% if key == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+{% endmacro %}
+{% macro zone_form(zone) %}
+    <form class="filters" method="post" action="/ui/admin/zones">
+        <input type="hidden" name="system_id" value="{{ system_id }}">
+        {% if zone %}<input type="hidden" name="zone_id" value="{{ zone.id }}">{% endif %}
+        <label>
+            Название
+            <input required
+                   maxlength="200"
+                   name="name"
+                   value="{{ zone.name if zone else '' }}">
+        </label>
+        <label class="check"><input type="checkbox"
+                                    name="all_regions"
+                                    value="true"
+                                    {% if zone and zone.region_ids is none %}checked{% endif %}> Все регионы</label>
+        <label>Отдельные регионы <select multiple name="region_ids">{% for r in regions %}<option value="{{ r.id }}"
+                                                                                                  {% if zone and r.id in (zone.region_ids or []) %}selected{% endif %}>{{ r.name }} · {{ r.id }}</option>{% endfor %}</select></label>
+        <button>{{ 'Сохранить' if zone else 'Создать зону' }}</button>
+    </form>
+{% endmacro %}
+{% block title %}Администрирование · GBFS{% endblock %}
+{% block content %}
+    <h1 class="admin-title">Администрирование</h1>
+    <nav class="admin-tabs" aria-label="Администрирование">
+        {% for key, path, label in sections %}<a href="/ui/admin{{ path }}"
+                                                 {% if section == key or (key == 'users' and section == 'account') %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+    </nav>
+    <section class="panel">
+        {% if section == "ingest" %}
+            <h2>Приём за последние 24 часа</h2>
+            <form class="filters" method="get">
+                {{ filter_system() }}
+                <label class="check"><input type="checkbox"
+                                            name="errors"
+                                            value="true"
+                                            {% if errors %}checked{% endif %}> Только ошибки в журнале</label><button>Показать</button>
+            </form>
+            {% if system_id %}
+                <p>Последний успешный опрос станций · {{ time(last_snapshot) }}{% if last_snapshot %} ({{ age(last_snapshot) }} мин назад){% endif %}</p>
+            {% endif %}
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Фид</th>
+                            <th>Запуски</th>
+                            <th>Ошибки</th>
+                            <th>Минут с последнего успеха за сутки</th>
+                        </tr>
+                    </thead>
+                    <tbody>{% for r in summary %}<tr><td>{{ r.feed }}</td><td>{{ r.total }}</td><td>{{ r.failures }} ({{ (100 * r.failures / r.total)|round(1) }}%)</td><td>{{ age(r.last_ok) }}</td></tr>
+{% else %}<tr><td colspan="4">За сутки запусков нет.</td></tr>{% endfor %}</tbody></table></div>
+<h2>Журнал запусков</h2>
+<div class="table-wrap">
+    <table>
+        <thead>
+            <tr>
+                <th>Начало, UTC</th>
+                <th>Система / фид</th>
+                <th>Результат</th>
+                <th>HTTP</th>
+                <th>Получено / записано / карантин</th>
+                <th>Ошибка</th>
+            </tr>
+        </thead>
+        <tbody>{% for r in rows %}<tr><td>{{ time(r.started_at) }}</td><td>{{ r.system_id }} / {{ r.feed }}</td><td>{{ statuses[r.status] }}</td><td>{{ r.http_status or '—' }}</td><td>{{ r.rows_in }} / {{ r.rows_written }} / {{ r.rows_quarantined }}</td><td>{{ r.error or '—' }}</td></tr>{% else %}<tr><td colspan="6">Запусков по выбранным условиям нет.</td></tr>{% endfor %}</tbody></table></div>
+{% elif section == "quarantine" %}
+    <h2>Карантин станций</h2>
+    <form class="filters">
+        {{ filter_system() }}<button>Показать</button>
+    </form>
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Приём, UTC</th>
+                    <th>Система</th>
+                    <th>Станция</th>
+                    <th>Причина</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for r in rows %}<tr><td>{{ time(r.fetched_at) }}</td><td>{{ r.system_id }}</td><td>{{ r.station_id }}</td><td>{{ r.reason }}</td></tr>{% else %}<tr><td colspan="4">Записей в карантине нет.</td></tr>{% endfor %}</tbody></table></div>
+{% elif section == "systems" %}
+    <h2>Реестр систем</h2>
+    <form class="filters">
+        <label>
+            Идентификатор системы
+            <input type="search" name="q" value="{{ q }}"></label><button>Найти</button>
+    </form>
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Система</th>
+                    <th>Доступность фида</th>
+                    <th>Опрос</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in rows %}<tr><td><a href="/ui/admin?{{ {'system_id':r.system_id}|query }}">{{ r.system_id }}</a><br><small>{{ r.discovery_url }}</small></td><td>{{ registry.get(r.registry_status, 'Локальная') }}</td><td>
+                    <form class="filters" method="post">
+                        <input type="hidden" name="system_id" value="{{ r.system_id }}">
+                        <label class="check"><input name="enabled"
+                                                    type="checkbox"
+                                                    value="true"
+                                                    {% if r.enabled %}checked{% endif %}> Включён</label>
+                        <label>
+                            Интервал, с
+                            <input type="number"
+                                   name="poll_interval_s"
+                                   min="1"
+                                   max="2147483647"
+                                   value="{{ r.poll_interval_s or '' }}"
+                                   placeholder="Общий"></label><button>Сохранить</button>
+                    </form>
+                    </td>
+                    </tr>
+{% else %}<tr><td colspan="3">Систем не найдено.</td></tr>{% endfor %}</tbody></table></div>
+{% if next_system %}<a href="?{{ {'q':q, 'after':next_system}|query }}">Следующие системы →</a>{% endif %}
+{% elif section == "storage" %}
+    <h2>Хранилище</h2>
+    <p>Размер базы с индексами <strong>{{ size }}</strong></p>
+    <details><summary>Партиции истории ({{ partitions|length }})</summary><ul>{% for r in partitions %}<li>{{ r.name }} · {{ r.size }}</li>{% endfor %}</ul></details>
+    <h2>Отставание агрегатов</h2>
+    <form class="filters">
+        {{ filter_system() }}<button>Показать</button>
+    </form>
+    <p>До 50 систем с наибольшим отставанием. Системы без расчётов показаны первыми.</p>
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Система</th>
+                    <th>Обработано до, UTC</th>
+                    <th>Отставание, мин</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for r in cursors %}<tr><td>{{ r.id }}</td><td>{{ time(r.processed_until) }}</td><td>{{ age(r.processed_until) }}</td></tr>{% else %}<tr><td colspan="3">Данных нет.</td></tr>{% endfor %}</tbody></table></div>
+{% elif section == "users" %}
+    <h2>Пользователи</h2>
+    <details>
+        <summary>Создать пользователя</summary>
+        <form class="filters" method="post">
+            <label>
+                Логин
+                <input name="username" maxlength="100" required>
+            </label>
+            <label>
+                Пароль
+                <input name="password"
+                       autocomplete="new-password"
+                       type="password"
+                       minlength="12"
+                       maxlength="1024"
+                       required></label>{{ role_select("operator") }}<button>Создать</button>
+        </form>
+    </details>
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Логин</th>
+                    <th>Роль</th>
+                    <th>Статус</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for r in rows %}<tr><td><a href="/ui/admin/users/{{ r.id }}">{{ r.username }}</a></td><td>{{ roles[r.role_id] }}</td><td>{{ 'Активен' if r.active else 'Отключён' }}</td></tr>{% endfor %}</tbody></table></div>
+{% elif section == "account" %}
+    <h2>{{ account.username }}</h2>
+    <form class="filters" method="post">
+        {{ role_select(account.role_id) }}
+        <label class="check"><input type="checkbox"
+                                    name="active"
+                                    value="true"
+                                    {% if account.active %}checked{% endif %}> Активен</label>
+        <label>
+            Новый пароль
+            <input name="password"
+                   autocomplete="new-password"
+                   type="password"
+                   minlength="12"
+                   maxlength="1024"
+                   placeholder="По необходимости"></label><button>Сохранить</button>
+    </form>
+    <h3>Назначенные зоны</h3>
+    {% for scope in scopes %}
+        <form class="filters"
+              method="post"
+              action="/ui/admin/users/{{ account.id }}/scopes/remove">
+            <input type="hidden" name="system_id" value="{{ scope.system_id }}"><span>{{ scope.system_id }} · {{ scope.name }}</span><button class="quiet">Отозвать назначение</button>
+        </form>
+{% else %}<p>Назначений нет.</p>{% endfor %}
+<h3>Назначить зону</h3>
+{{ system_picker() }}
+{% if zones %}
+    <form class="filters"
+          action="/ui/admin/users/{{ account.id }}/scopes"
+          method="post">
+        <input type="hidden" name="system_id" value="{{ system_id }}">
+        <label>Зона <select name="zone_id">{% for z in zones %}<option value="{{ z.id }}">{{ z.name }}</option>{% endfor %}</select></label><button>Назначить</button></form>{% endif %}
+{% elif section == "zones" %}
+    <h2>Зоны доступа</h2>
+    {{ system_picker() }}
+    {% if system_id %}<h3>Новая зона</h3>{{ zone_form(none) }}<p>Пустой список регионов закрывает доступ ко всем станциям зоны.</p>
+        {% for z in zones %}{% if z.name == "Вся система" %}<p><strong>{{ z.name }}</strong> · все регионы</p>{% else %}
+            <details>
+                <summary>{{ z.name }}</summary>
+                {{ zone_form(z) }}
+                <form method="post" action="/ui/admin/zones/{{ z.id }}/remove">
+                    <button class="quiet">Удалить зону</button>
+                </form>
+            </details>
+        {% endif %}
+    {% endfor %}
+{% endif %}
+{% else %}
+<h2>Журнал действий</h2>
+<div class="table-wrap">
+    <table>
+        <thead>
+            <tr>
+                <th>Время, UTC</th>
+                <th>ID пользователя</th>
+                <th>Действие</th>
+                <th>Объект</th>
+            </tr>
+        </thead>
+        <tbody>
+        {% for r in rows %}<tr><td>{{ time(r.created_at) }}</td><td>{{ r.actor_id or '—' }}</td><td>{{ r.action }}</td><td>{{ r.target }}</td></tr>{% else %}<tr><td colspan="4">Действий пока нет.</td></tr>{% endfor %}</tbody></table></div>
+    {% endif %}
+    {% if next_id %}<p><a href="?{{ request.url.include_query_params(before=next_id).query }}">Предыдущие записи →</a></p>{% endif %}
+</section>
+{% endblock %}

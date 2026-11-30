@@ -1,4 +1,5 @@
 import json
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -10,7 +11,9 @@ from app.core.config.settings import Settings
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setattr("app.clients.gbfs.time.sleep", lambda _: None)
-    client = GbfsClient(Settings(_env_file=None, http_max_tries=3))
+    cooldowns = Mock()
+    cooldowns.active_until.return_value = None
+    client = GbfsClient(settings=Settings(_env_file=None, http_max_tries=3), cooldowns=cooldowns)
     client._client.close()
     yield client
     client.close()
@@ -73,3 +76,43 @@ def test_not_modified_and_permanent_error(client):
     assert (result.status, result.etag, result.error) == (304, "old", None)
     assert client.fetch_json("https://example.test/missing").error == "HTTP 404"
     assert len(calls) == 2
+
+
+def test_public_feed_transport_preserves_hostname(monkeypatch):
+    import socket
+
+    from app.clients.public_http import PublicFeedTransport
+
+    endpoint = "93.184.216.34"
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", (endpoint, 443))],
+    )
+
+    def respond(self, request):
+        assert request.url.host == endpoint
+        assert request.headers["Host"] == "feed.example"
+        assert request.extensions["sni_hostname"] == "feed.example"
+        return httpx.Response(status_code=200, json={"data": {}})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", respond)
+    with httpx.Client(transport=PublicFeedTransport(concurrency=1)) as client:
+        assert client.get(url="https://feed.example/stations").status_code == 200
+
+
+def test_public_feed_transport_requires_public_address(monkeypatch):
+    import socket
+
+    from app.clients.public_http import PublicFeedTransport
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", 443))],
+    )
+    with (
+        httpx.Client(transport=PublicFeedTransport(concurrency=1)) as client,
+        pytest.raises(httpx.UnsupportedProtocol),
+    ):
+        client.get(url="https://feed.example/stations")

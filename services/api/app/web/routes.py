@@ -48,6 +48,14 @@ ERRORS = {
         "Обратитесь к администратору или войдите в другую систему."
     ),
     "system_forbidden": "Эта система недоступна вашей учётной записи.",
+    "cannot_remove_own_admin_access": "Сохраните свою роль администратора и активный статус.",
+    "zone_in_use": "Зона назначена пользователям. Сначала отзовите назначения.",
+    "zone_system_or_default_immutable": "У системной зоны нельзя изменить название или систему.",
+    "zone_system_mismatch": "Выбранная зона принадлежит другой системе.",
+    "default_zone_name_reserved": "Название зарезервировано для системной зоны.",
+    "unknown_region": "Выбранный регион отсутствует в справочнике этой системы.",
+    "user_not_found": "Пользователь не найден.",
+    "zone_not_found": "Зона не найдена.",
     "role_forbidden": "Этот экран недоступен для вашей роли.",
     "station_not_found": "Станция не найдена в вашей зоне.",
     "system_not_found": "Система не найдена. Проверьте её идентификатор.",
@@ -145,7 +153,9 @@ async def login_submit(request: Request):
 
     pair = await run_in_threadpool(authenticate)
     principal = auth.decode_token(pair.access_token, get_settings())
-    destination = "/ui/manager" if principal.role == "manager" else "/ui/operator"
+    destination = {"admin": "/ui/admin", "manager": "/ui/manager", "operator": "/ui/operator"}[
+        principal.role
+    ]
     response = RedirectResponse(destination, 303)
     cookies(response, pair, request)
     return response

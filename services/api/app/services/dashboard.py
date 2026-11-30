@@ -23,10 +23,10 @@ class ReadService:
         self.settings = settings
         self.cache: OrderedDict[tuple, tuple[float, object]] = OrderedDict()
         self.pending: dict[tuple, asyncio.Task] = {}
-        self.generation = 0
+        self.invalidated: set[tuple] = set()
 
     def invalidate(self, system_id: str) -> None:
-        self.generation += 1
+        self.invalidated.update(key for key in self.pending if key[0] in (system_id, "*"))
         for key in list(self.cache):
             if key[0] in (system_id, "*"):
                 del self.cache[key]
@@ -43,23 +43,25 @@ class ReadService:
                 (pending[1] in ("history", "rollups", "report")) == is_report
                 for pending in self.pending
             )
-            capacity = 2 if is_report else self.settings.read_concurrency
+            # Два отчёта выполняются в отдельном пуле, ещё два могут ожидать соединения.
+            capacity = 4 if is_report else self.settings.read_concurrency
             if active >= capacity:
                 raise ReadCapacityError
-            task = asyncio.create_task(self._load(key, loader, self.generation))
+            task = asyncio.create_task(self._load(key=key, loader=loader))
             self.pending[key] = task
         return await asyncio.shield(task)
 
-    async def _load(self, key, loader, generation):
+    async def _load(self, key, loader):
         try:
             result = await asyncio.to_thread(loader)
-            if generation == self.generation:
+            if key not in self.invalidated:
                 self.cache[key] = (time.monotonic() + self.settings.read_cache_ttl_s, result)
                 self.cache.move_to_end(key)
                 while len(self.cache) > self.settings.read_cache_size:
                     self.cache.popitem(last=False)
             return result
         finally:
+            self.invalidated.discard(key)
             self.pending.pop(key, None)
 
     def query(self, method: str, *args, access: Access, report=False):

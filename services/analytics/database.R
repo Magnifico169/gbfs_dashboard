@@ -94,7 +94,13 @@ process_chunk <- function(connection, system_id, zone, until, stale_after_s) {
 }
 
 run_rollups <- function(connection, until = Sys.time(), stale_after_s = 300) {
-  systems <- DBI::dbGetQuery(connection, "select id, timezone from core.system order by id")
+  shard_count <- as.integer(Sys.getenv("SHARD_COUNT", "1"))
+  shard_index <- as.integer(Sys.getenv("SHARD_INDEX", "0"))
+  stopifnot(shard_count > 0L, shard_index >= 0L, shard_index < shard_count)
+  systems <- DBI::dbGetQuery(connection, paste(
+    "select id, timezone from core.system",
+    "where (hashtextextended(id, 0) & 9223372036854775807) % $1 = $2 order by id"
+  ), params = list(shard_count, shard_index))
   for (i in seq_len(nrow(systems))) {
     tryCatch({
       repeat {
