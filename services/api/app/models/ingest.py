@@ -39,6 +39,8 @@ class SystemSetting(Base):
     system_id: Mapped[str] = mapped_column(Text, primary_key=True)
     # NULL — локальная запись, отсутствующая в каталоге MobilityData.
     registry_status: Mapped[str | None] = mapped_column(Text)
+    country_code: Mapped[str | None] = mapped_column(Text)
+    location: Mapped[str | None] = mapped_column(Text)
     discovery_url: Mapped[str] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     # None — использовать POLL_TIMEOUT_S; успешный опрос учитывает TTL фида

@@ -1,0 +1,14 @@
+<section class="panel overview-summary">
+            <h2>Транспорт и места</h2>
+            <p class="muted">{{ 'В среднем за период' if station_id else 'В среднем на наблюдаемую станцию' }}</p>
+            {% if stock %}
+            <p class="occupancy-count"><strong>{{ stock.bikes|number }}</strong> / {{ stock.places|number }}</p>
+            <meter min="0" max="{{ stock.places }}" value="{{ stock.bikes }}" aria-label="Доля занятых мест"></meter>
+            {% else %}
+            <p class="occupancy-count"><strong>{{ report.total.bikes_mean|number }}</strong></p>
+            <p class="muted">{{ 'Нет наблюдений за выбранный период.' if report.total.bikes_mean is none else 'Доступный транспорт. Для доли занятых мест нужны данные о свободных местах за то же время.' }}</p>
+            {% endif %}
+            {% if previous_stock %}
+            <p class="muted">Период сравнения <strong>{{ previous_stock.bikes|number }} / {{ previous_stock.places|number }}</strong></p>
+            {% endif %}
+        </section>

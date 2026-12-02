@@ -71,6 +71,16 @@ def test_registry_duplicate_ids_and_bom():
     assert keys[remaining[0]["system_id"]] == "https://a.example"
 
 
+def test_registry_saves_geography_and_retains_it_on_removal(registry_db):
+    header = "System ID,Auto-Discovery URL,Authentication Type,Country Code,Location\n"
+    with registry_db.transaction() as session:
+        sync_registry(session=session, content=header + "a,https://example.com/a,,DE,Berlin\n")
+        sync_registry(session=session, content=header + "a,https://example.com/a,,DE,Potsdam\n")
+        sync_registry(session=session, content=header + "b,https://example.com/b,,AT,Vienna\n")
+        row = session.get(SystemSetting, "a")
+        assert (row.country_code, row.location, row.registry_status) == ("DE", "Potsdam", "removed")
+
+
 def test_admin_pages_and_changes(auth_env):
     client, database, users, _, _ = auth_env
     with database.transaction() as session:

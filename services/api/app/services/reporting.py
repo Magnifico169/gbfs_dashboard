@@ -62,11 +62,12 @@ def metrics(row):
     }
 
 
-def parse_period(start, end, timezone, preset="month"):
+def parse_period(start, end, timezone, preset="month", anchor=None):
     zone = ZoneInfo(timezone)
     now = datetime.now(UTC)
     if not start and not end:
-        local = now.astimezone(zone)
+        right = min(anchor, now) if anchor else now
+        local = right.astimezone(zone)
         if preset in ("day", "week"):
             left = local - timedelta(days=1 if preset == "day" else 7)
         else:
@@ -74,7 +75,7 @@ def parse_period(start, end, timezone, preset="month"):
             year, month = divmod(local.year * 12 + local.month - 1 - months, 12)
             day = min(local.day, monthrange(year, month + 1)[1])
             left = local.replace(year=year, month=month + 1, day=day)
-        return left.astimezone(UTC), now
+        return left.astimezone(UTC), right
     if not start or not end:
         raise ValueError("Укажите начало и конец интервала")
 

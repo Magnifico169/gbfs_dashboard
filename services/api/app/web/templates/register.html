@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "system_label.html" import system_option %}
 {% block title %}Регистрация · GBFS{% endblock %}
 {% block content %}
 <div class="login">
@@ -36,9 +37,7 @@
         <select id="register-system" name="system_id" required {% if not systems %}disabled{% endif %}>
             <option value="">Выберите систему</option>
             {% for system in systems %}
-                <option value="{{ system.id }}" {% if values.system_id == system.id %}selected{% endif %}>
-                    {{ system.name }} · {{ system.id }}
-                </option>
+                {{ system_option(system, values.system_id, show_id=true) }}
             {% endfor %}
         </select>
         <button type="submit" {% if not systems %}disabled{% endif %}>Зарегистрироваться →</button>

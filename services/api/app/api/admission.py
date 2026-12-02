@@ -2,6 +2,8 @@
 
 from starlette.responses import JSONResponse
 
+from app.web.security import is_browser_path
+
 
 class AdmissionMiddleware:
     def __init__(self, app, limit=128):
@@ -27,7 +29,7 @@ class AdmissionMiddleware:
         if scope["type"] != "http" or scope["path"].endswith("/stream"):
             return await self.app(scope, receive, send)
         if self.active >= self.limit:
-            if scope["path"].startswith("/ui/") or scope["path"] in ("/", "/login", "/register"):
+            if is_browser_path(path=scope["path"]):
                 from starlette.requests import Request
 
                 from app.web.routes import error_page

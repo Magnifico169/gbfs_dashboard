@@ -22,7 +22,19 @@ async function renew() {
   return refreshing;
 }
 const instances = new Map();
-const mapViews = new Map();
+let mapView;
+const chartSettings = {
+  metric: null,
+  style: "line",
+  color: "#087f72",
+  comparisonColor: "#6f75a9",
+  lineWidth: "2",
+  lineType: "solid",
+  trend: false,
+};
+const linePatterns = { solid: [], dashed: [8, 5], dotted: [2, 4] };
+let reportDetailsOpen = false;
+let chartSettingsOpen = false;
 function clean() {
   for (const [element, destroy] of instances)
     if (!element.isConnected) {
@@ -35,7 +47,7 @@ function message(text) {
   element.hidden = !text;
   element.textContent = text;
 }
-function chart(element, data, series, time = true) {
+function chart(element, data, series, time = true, percent = false) {
   if (
     !data[0].length ||
     !data.slice(1).some((row) => row.some((v) => v !== null))
@@ -48,11 +60,13 @@ function chart(element, data, series, time = true) {
     value == null
       ? "—"
       : new Date(value * 1000).toLocaleString("ru-RU", { timeZone: zone });
+  const width = () => Math.max(180, element.clientWidth);
+  const height = () => parseInt(getComputedStyle(element).getPropertyValue("--plot-height"), 10) || 280;
   const plot = new uPlot(
     {
-      width: Math.max(280, element.clientWidth),
-      height: 280,
-      scales: { x: { time } },
+      width: width(),
+      height: height(),
+      scales: { x: { time }, ...(percent ? { y: { range: [0, 100] } } : {}) },
       series: [
         {
           label: time ? "Время" : "Час",
@@ -61,7 +75,7 @@ function chart(element, data, series, time = true) {
         ...series.map((s) => ({
           ...s,
           spanGaps: false,
-          value: (_, v) => (v == null ? "нет данных" : v.toFixed(2)),
+          value: (_, v) => (v == null ? "—" : v.toFixed(2) + (percent ? "%" : "")),
         })),
       ],
       axes: [
@@ -70,14 +84,14 @@ function chart(element, data, series, time = true) {
           space: 140,
           size: 65,
         },
-        {},
+        { values: percent ? (_, ticks) => ticks.map((value) => value + "%") : undefined },
       ],
     },
     data,
     element,
   );
   const observer = new ResizeObserver(() =>
-    plot.setSize({ width: Math.max(280, element.clientWidth), height: 280 }),
+    plot.setSize({ width: width(), height: height() }),
   );
   observer.observe(element);
   instances.set(element, () => {
@@ -141,33 +155,50 @@ function drawChart(element) {
     return;
   }
   if (kind === "report") {
-    let [time, values] = chartMath.points(report.series);
-    let bands = chartMath.bollinger(values);
-    let data = [time, values, bands.mean, bands.lower, bands.upper];
-    const series = [
-      { label: "Доступно", stroke: "#087f72" },
-      { label: "Среднее 20", stroke: "#a86d27" },
-      { label: "Нижняя полоса", stroke: "#a7b3ad", dash: [5, 4] },
-      { label: "Верхняя полоса", stroke: "#a7b3ad", dash: [5, 4] },
-    ];
-    if (payload.previous) {
-      const shift =
-        (Date.parse(report.start) - Date.parse(payload.previous.start)) / 1000;
-      // Сравниваем средние покрывающих корзин на общей относительной шкале.
-      // Несовпадающие границы периода не должны разрывать обе линии.
-      if (!time.length) {
-        [time] = chartMath.points(payload.previous.series);
-        time = time.map((t) => t + shift);
-        data = [time, ...Array.from({ length: 4 }, () => time.map(() => null))];
-      }
-      data.push(chartMath.alignPrevious(payload.previous.series, time, shift));
+    const { style, color, comparisonColor, lineWidth, lineType, trend } = chartSettings;
+    const metric = chartSettings.metric || element.dataset.defaultMetric;
+    const metricLabels = { occupancy: "Занятость", bikes: "Транспорт", docks: "Свободные места" };
+    let [time, values] = chartMath.points(report.series, metric);
+    const previous = payload.previous;
+    const shift = previous ? (Date.parse(report.start) - Date.parse(previous.start)) / 1000 : 0;
+    if (!time.length && previous) {
+      [time] = chartMath.points(previous.series, metric);
+      time = time.map((value) => value + shift);
+      values = time.map(() => null);
+    }
+    const data = [time, values];
+    const primary = {
+      label: metricLabels[metric],
+      stroke: color,
+    };
+    if (style === "bars") {
+      primary.paths = uPlot.paths.bars({ size: [0.8, 24] });
+      primary.fill = color;
+      primary.width = 0;
+    } else {
+      primary.width = Number(lineWidth);
+      primary.dash = linePatterns[lineType];
+    }
+    const series = [primary];
+    if (trend) {
+      const bands = chartMath.bollinger(values);
+      data.push(bands.mean, bands.lower, bands.upper);
+      series.push(
+        { label: "Среднее за 20 точек", stroke: "#a86d27" },
+        { label: "Нижняя граница", stroke: "#78857e", dash: [5, 4] },
+        { label: "Верхняя граница", stroke: "#78857e", dash: [5, 4] },
+      );
+    }
+    if (previous) {
+      // Сопоставляем покрывающие корзины на общей относительной шкале.
+      data.push(chartMath.alignPrevious(previous.series, time, shift, metric));
       series.push({
-        label: "Предыдущий период",
-        stroke: "#6f75a9",
+        label: "Период сравнения",
+        stroke: comparisonColor,
         dash: [6, 3],
       });
     }
-    chart(element, data, series);
+    chart(element, data, series, true, metric === "occupancy");
     return;
   }
   if (kind === "profile") {
@@ -228,63 +259,118 @@ function drawChart(element) {
 function drawMap(element) {
   const rows = JSON.parse(
     document.getElementById(element.dataset.map).textContent,
-  );
-  const map = L.map(element).setView([40.73, -73.98], 12);
+  ).filter((row) => Number.isFinite(row.lat) && Number.isFinite(row.lon));
+  const key = JSON.stringify([element.dataset.system, element.dataset.search, element.dataset.problems]);
+  if (!rows.length) {
+    element.classList.add("map-empty");
+    element.textContent = "Нет станций для отображения на карте.";
+    mapView = null;
+    return;
+  }
+  const map = L.map(element);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
     attribution:
       '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
   }).addTo(map);
-  const bounds = [];
+  const markers = new Map();
   for (const row of rows) {
-    if (!Number.isFinite(row.lat) || !Number.isFinite(row.lon)) continue;
-    bounds.push([row.lat, row.lon]);
-    const link = document.createElement("a");
-    link.textContent = row.name + " · " + (row.issue || "Доступна");
-    link.href =
-      "/ui/operator/station?" +
-      new URLSearchParams({
+    const position = JSON.stringify([row.lat, row.lon]);
+    if (!markers.has(position)) markers.set(position, []);
+    markers.get(position).push(row);
+  }
+  const bounds = [];
+  for (const group of markers.values()) {
+    const point = [group[0].lat, group[0].lon];
+    bounds.push(point);
+    const popup = document.createElement("div");
+    popup.className = "station-map-links";
+    for (const row of group) {
+      const link = document.createElement("a");
+      link.textContent = row.name + " · " + (row.issue || "Доступна");
+      link.href = "/ui/operator/station?" + new URLSearchParams({
         system_id: element.dataset.system,
         station_id: row.station_id,
       });
-    L.circleMarker([row.lat, row.lon], {
-      radius: 5,
+      popup.append(link);
+    }
+    const hasFresh = group.some((row) => row.quality === "fresh");
+    const hasIssue = group.some((row) => row.issue);
+    L.circleMarker(point, {
+      radius: group.length > 1 ? 8 : 5,
       weight: 1,
       fillOpacity: 0.85,
-      color:
-        row.quality !== "fresh" ? "#858d8b" : row.issue ? "#b77927" : "#087f72",
+      color: !hasFresh ? "#858d8b" : hasIssue ? "#b77927" : "#087f72",
     })
       .addTo(map)
-      .bindPopup(link);
+      .bindPopup(popup);
   }
-  const view = mapViews.get(element.dataset.viewKey);
-  if (view) map.setView(view.center, view.zoom);
-  else if (bounds.length)
-    map.fitBounds(bounds, { padding: [20, 20], maxZoom: 15 });
+  if (mapView?.key === key) map.setView(mapView.center, mapView.zoom);
+  else map.fitBounds(bounds, { padding: [20, 20], maxZoom: 15 });
   instances.set(element, () => {
-    mapViews.set(element.dataset.viewKey, {
-      center: map.getCenter(),
-      zoom: map.getZoom(),
-    });
+    mapView = { key, center: map.getCenter(), zoom: map.getZoom() };
     map.remove();
   });
 }
+function drawVisualizations() {
+  for (const element of document.querySelectorAll(".chart, .station-map")) {
+    if (element.dataset.initialized || element.closest("details:not([open])")) continue;
+    element.dataset.initialized = "true";
+    try {
+      element.classList.contains("chart") ? drawChart(element) : drawMap(element);
+    } catch {
+      element.textContent = "Не удалось отобразить данные.";
+    }
+  }
+}
+
+function updateLineControls() {
+  for (const input of document.querySelectorAll("[data-line-control]")) {
+    input.disabled = chartSettings.style === "bars";
+  }
+}
+
 function initialize() {
   clean();
   if (document.querySelector("[data-session-expired]"))
     renew().catch((error) => message(error.message));
-  for (const element of document.querySelectorAll(".chart, .station-map")) {
-    if (element.dataset.initialized) continue;
-    element.dataset.initialized = "true";
-    try {
-      element.classList.contains("chart")
-        ? drawChart(element)
-        : drawMap(element);
-    } catch {
-      element.textContent =
-        "Визуализация недоступна. Данные доступны в таблице и CSV.";
-    }
+
+  const countries = typeof Intl.DisplayNames === "function"
+    ? new Intl.DisplayNames(["ru"], { type: "region" })
+    : null;
+  for (const element of document.querySelectorAll("[data-system-name][data-country]")) {
+    const { systemName, location, country, labelId } = element.dataset;
+    const countryName = country && /^[A-Z]{2}$/.test(country) && countries
+      ? countries.of(country)
+      : country;
+    const geography = [location, countryName].filter(Boolean).join(", ");
+    element.textContent = [systemName, geography || "География не указана", labelId].filter(Boolean).join(" · ");
   }
+
+  const timezone = document.querySelector("[data-system-timezone]")?.dataset.systemTimezone;
+  if (timezone) document.querySelector("[data-footer-timezone]").textContent = timezone;
+
+  const filter = document.querySelector("#report-filter");
+  if (filter && !filter.elements.start.hasAttribute("data-initial-value")) {
+    for (const name of ["start", "end"]) {
+      const input = filter.elements[name];
+      input.dataset.initialValue = input.value;
+    }
+    const details = document.querySelector("[data-report-details]");
+    details.open = reportDetailsOpen || details.open;
+    document.querySelector(".chart-settings").open = chartSettingsOpen;
+    for (const input of document.querySelectorAll("[data-chart-setting]")) {
+      const value = chartSettings[input.dataset.chartSetting];
+      if (value === null) continue;
+      if (input.type === "checkbox") input.checked = value;
+      else input.value = value;
+    }
+    updateLineControls();
+  }
+  drawVisualizations();
+
+  const system = document.querySelector("[data-stream-system]")?.dataset.streamSystem;
+  if (system && system !== streamSystem) connect(system);
 }
 let live,
   retry,
@@ -296,10 +382,12 @@ function connect(system) {
   live?.close();
   clearTimeout(retry);
   streamSystem = system;
-  live = new EventSource(
+  const source = new EventSource(
     "/ui/stream?" + new URLSearchParams({ system_id: system }),
   );
+  live = source;
   const update = () => {
+    if (live !== source) return;
     attempts = 0;
     lastUpdate = Date.now();
     message("");
@@ -311,11 +399,13 @@ function connect(system) {
     if (!lastUpdate || Date.now() - lastUpdate >= 3000) update();
   });
   live.addEventListener("auth_expired", () => {
-    live.close();
+    if (live !== source) return;
+    source.close();
     renew().catch((e) => message(e.message));
   });
   const reconnect = () => {
-    live.close();
+    if (live !== source) return;
+    source.close();
     clearTimeout(retry);
     message(
       "Нет связи с потоком. Используется опрос каждые 30 секунд; последнее обновление: " +
@@ -335,24 +425,29 @@ function connect(system) {
 }
 document.addEventListener("DOMContentLoaded", () => {
   initialize();
-  const board = document.querySelector("[data-stream-system]");
-  if (board) {
-    connect(board.dataset.streamSystem);
+  if (streamSystem) {
     polling = setInterval(
       () => document.body.dispatchEvent(new Event("refresh-board")),
       30000,
     );
   }
 });
+let focusedFilter;
 document.body.addEventListener("htmx:afterSwap", () => {
   initialize();
-  const system = document.querySelector(
-    "#station-filter select[name=system_id]",
-  )?.value;
-  if (system && system !== streamSystem) connect(system);
+  if (focusedFilter) {
+    document.querySelector("#report-filter")?.elements[focusedFilter]?.focus({ preventScroll: true });
+    focusedFilter = null;
+  }
 });
+document.body.addEventListener("htmx:historyRestore", initialize);
 document.body.addEventListener("htmx:beforeSwap", (event) => {
+  const report = ["analytics", "operator-dashboard"].includes(event.detail.target?.id);
+  if (report && document.activeElement?.form?.id === "report-filter") {
+    focusedFilter = document.activeElement.name;
+  }
   if (event.detail.xhr.status >= 400) {
+    focusedFilter = null;
     event.detail.shouldSwap = false;
     if (event.detail.xhr.status === 401) {
       renew().catch((e) => message(e.message));
@@ -361,31 +456,189 @@ document.body.addEventListener("htmx:beforeSwap", (event) => {
     const error = document.querySelector("#request-error");
     error.hidden = false;
     error.textContent = `Не удалось обновить данные (HTTP ${event.detail.xhr.status}). Последние значения сохранены. request_id: ${event.detail.xhr.getResponseHeader("X-Request-ID") || "не получен"}.`;
-    if ([403, 404].includes(event.detail.xhr.status)) location.reload();
-  } else if (event.detail.xhr.status >= 200)
+    if (report && event.detail.xhr.status === 422) {
+      const response = new DOMParser().parseFromString(event.detail.xhr.responseText, "text/html");
+      const hint = response.querySelector(".error h1 + p")?.textContent?.trim();
+      if (hint) error.textContent = hint;
+    }
+    if (!report && [403, 404].includes(event.detail.xhr.status)) location.reload();
+  } else if (event.detail.xhr.status >= 200) {
     document.querySelector("#request-error").hidden = true;
+    if (report) message("");
+  }
 });
 document.body.addEventListener("htmx:sendError", () =>
-  message(
-    "Сеть недоступна. Показаны последние полученные данные; повторный опрос через 30 секунд.",
-  ),
+  message("Сеть недоступна. Показаны последние полученные данные."),
 );
+
+const calendarMonthLabel = new Intl.DateTimeFormat("ru-RU", {
+  month: "long", year: "numeric", timeZone: "UTC",
+});
+const calendarDayLabel = new Intl.DateTimeFormat("ru-RU", {
+  day: "numeric", month: "long", year: "numeric", timeZone: "UTC",
+});
+
+function renderCalendar(dialog, monthStart) {
+  const month = monthStart.toISOString().slice(0, 7);
+  const today = dialog.dataset.latest.slice(0, 10);
+  const first = dialog.dataset.rangeStart || dialog.dataset.startDate;
+  const last = dialog.dataset.rangeStart || dialog.dataset.endDate;
+  dialog.dataset.month = month;
+  dialog.querySelector("#calendar-month").textContent = calendarMonthLabel.format(monthStart);
+  dialog.querySelector('[data-calendar-step="1"]').disabled = month >= today.slice(0, 7);
+
+  const days = dialog.querySelector(".calendar-days");
+  days.replaceChildren();
+  const dayOffset = (monthStart.getUTCDay() + 6) % 7;
+  for (let index = 0; index < dayOffset; index++) days.append(document.createElement("span"));
+
+  const lastDay = new Date(monthStart);
+  lastDay.setUTCMonth(monthStart.getUTCMonth() + 1, 0);
+  for (let day = 1; day <= lastDay.getUTCDate(); day++) {
+    const date = month + "-" + String(day).padStart(2, "0");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "quiet";
+    button.classList.toggle("in-range", date > first && date < last);
+    button.textContent = day;
+    button.dataset.calendarDate = date;
+    button.disabled = date > today;
+    button.setAttribute("aria-label", calendarDayLabel.format(new Date(date + "T00:00:00Z")));
+    button.setAttribute("aria-pressed", String(date === first || date === last));
+    days.append(button);
+  }
+}
+
+function openCalendar(trigger) {
+  const fields = trigger.form.elements;
+  const dialog = document.querySelector("#report-calendar");
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: dialog.dataset.timezone,
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+    }).formatToParts(new Date()).map(({type, value}) => [type, value]),
+  );
+  const today = parts.year + "-" + parts.month + "-" + parts.day;
+  dialog.dataset.latest = today + "T" + parts.hour + ":" + parts.minute + ":" + parts.second;
+  const date = fields[trigger.dataset.reportCalendar].value.slice(0, 10) || today;
+  const [first, last] = [fields.start.value.slice(0, 10), fields.end.value.slice(0, 10)]
+    .map((value) => value || date).sort();
+  dialog.dataset.startDate = first;
+  dialog.dataset.endDate = last;
+  delete dialog.dataset.rangeStart;
+  dialog.querySelector("#calendar-instruction").textContent = "Выберите дату начала периода.";
+  renderCalendar(dialog, new Date(date.slice(0, 7) + "-01T00:00:00Z"));
+  dialog.showModal();
+  dialog.querySelector('[data-calendar-date="' + date + '"]:enabled')?.focus();
+}
+
+function selectCalendarDate(dialog, date) {
+  if (!dialog.dataset.rangeStart) {
+    dialog.dataset.rangeStart = date;
+    const label = calendarDayLabel.format(new Date(date + "T00:00:00Z"));
+    dialog.querySelector("#calendar-instruction").textContent = "Начало — " + label + " Выберите дату конца.";
+    renderCalendar(dialog, new Date(dialog.dataset.month + "-01T00:00:00Z"));
+    dialog.querySelector('[aria-pressed="true"]').focus();
+    return;
+  }
+
+  const [first, last] = [dialog.dataset.rangeStart, date].sort();
+  const fields = document.querySelector("#report-filter").elements;
+  const startTime = fields.start.value.split("T")[1] || "00:00";
+  const endTime = fields.end.value.split("T")[1] || "23:59:59";
+  const latest = dialog.dataset.latest;
+  fields.start.value = first + "T" + startTime;
+  fields.end.value = last + "T" + endTime;
+  if (last === latest.slice(0, 10) && fields.end.value > latest) fields.end.value = latest;
+  if (fields.start.valueAsNumber >= fields.end.valueAsNumber) {
+    fields.start.value = first + "T00:00";
+    fields.end.value = last === latest.slice(0, 10) ? latest : last + "T23:59:59";
+  }
+
+  fields.preset.value = "custom";
+  fields.start.disabled = fields.end.disabled = false;
+  dialog.close();
+  fields.start.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+let reportTimer;
 document.addEventListener("change", (event) => {
-  if (
-    event.target.matches("[data-preset]") &&
-    event.target.value !== "custom"
-  ) {
-    const form = event.target.form;
-    form.elements.start.value = "";
-    form.elements.end.value = "";
-    form.elements.start.required = false;
-    form.elements.end.required = false;
+  const input = event.target;
+  const form = input.form;
+  if (form?.id === "report-filter") {
+    clearTimeout(reportTimer);
+    const fields = form.elements;
+    if (input.name === "preset") {
+      fields.start.disabled = fields.end.disabled = input.value !== "custom";
+    }
+    if (input.name === "system_id") {
+      fields.station_id.value = "";
+      fields.station_id.disabled = input.value !== form.dataset.system;
+    }
+    const update = () => {
+      if (form.isConnected && form.reportValidity()) htmx.trigger(form, "refresh-report");
+    };
+    if (input.name === "start" || input.name === "end") reportTimer = setTimeout(update, 250);
+    else update();
+  } else if (input.matches("[data-chart-setting]")) {
+    chartSettings[input.dataset.chartSetting] = input.type === "checkbox" ? input.checked : input.value;
+    updateLineControls();
+    const chart = document.querySelector('[data-kind="report"]');
+    instances.get(chart)?.();
+    instances.delete(chart);
+    chart.replaceChildren();
+    delete chart.dataset.initialized;
+    drawVisualizations();
+  } else if (form?.matches("[data-auto-submit]")) {
     form.requestSubmit();
   }
 });
+document.addEventListener("toggle", (event) => {
+  const details = event.target;
+  if (details.matches("[data-report-details]")) {
+    reportDetailsOpen = details.open;
+    if (details.open) drawVisualizations();
+  }
+  if (details.matches(".chart-settings")) chartSettingsOpen = details.open;
+}, true);
 document.addEventListener("click", (event) => {
+  if (event.target.closest("[data-open-stations]")) {
+    document.querySelector("[data-report-details]").open = true;
+  }
+  const calendar = event.target.closest("[data-report-calendar]");
+  if (calendar) {
+    openCalendar(calendar);
+    return;
+  }
+  if (event.target.matches("#report-calendar[open]")) {
+    const { left, right, top, bottom } = event.target.getBoundingClientRect();
+    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+      event.target.close();
+    }
+    return;
+  }
+  const calendarAction = event.target.closest("[data-calendar-date], [data-calendar-step]");
+  if (calendarAction) {
+    const dialog = calendarAction.closest("dialog");
+    if (calendarAction.dataset.calendarStep) {
+      const month = new Date(dialog.dataset.month + "-01T00:00:00Z");
+      month.setUTCMonth(month.getUTCMonth() + Number(calendarAction.dataset.calendarStep));
+      renderCalendar(dialog, month);
+    } else {
+      selectCalendarDate(dialog, calendarAction.dataset.calendarDate);
+    }
+    return;
+  }
   if (event.target.closest("[data-reload]")) location.reload();
-  if (event.target.closest("[data-print]")) window.print();
+  if (event.target.closest("[data-print]")) {
+    const details = document.querySelector("[data-report-details]");
+    const wasOpen = details?.open;
+    if (details) details.open = true;
+    drawVisualizations();
+    window.print();
+    if (details) details.open = wasOpen;
+  }
   const button = event.target.closest("[data-sort]");
   if (!button) return;
   const cell = button.closest("th"),
@@ -416,8 +669,27 @@ window.addEventListener("pagehide", () => {
 });
 
 document.body.addEventListener("htmx:configRequest", (event) => {
-  if (event.detail.elt.id === "operator-board") {
-    event.detail.parameters.page =
-      new URL(location.href).searchParams.get("page") || "1";
+  const { elt, parameters } = event.detail;
+  if ((elt.id === "station-filter" || elt.id === "report-filter") && elt.dataset.system) {
+    parameters.system_id ||= elt.dataset.system;
+  }
+  if (elt.id === "operator-board") {
+    // Опрос должен обновлять уже показанную систему, даже пока пользователь меняет фильтры.
+    parameters.system_id = document.querySelector("[data-stream-system]").dataset.streamSystem;
+    const url = new URL(location.href);
+    parameters.q = url.searchParams.get("q") || "";
+    parameters.problems = url.searchParams.get("problems") || "false";
+    parameters.page = url.searchParams.get("page") || "1";
+  }
+  if (elt.id === "report-filter" && document.querySelector("#operator-dashboard")) {
+    const filters = document.querySelector("#station-filter").elements;
+    parameters.q = filters.q.value;
+    if (filters.problems.checked) parameters.problems = "true";
+  }
+  if (elt.id === "report-filter" && parameters.preset === "custom") {
+    for (const [name, key] of [["start", "effectiveStart"], ["end", "effectiveEnd"]]) {
+      const input = elt.elements[name];
+      if (input.value === input.dataset.initialValue) parameters[name] = elt.dataset[key];
+    }
   }
 });

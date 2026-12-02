@@ -3,7 +3,9 @@
 import csv
 import io
 import math
+from collections import Counter
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlencode
@@ -14,19 +16,47 @@ from fastapi.responses import RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
 
 from app.api.auth import data_access, live_access
 from app.api.routes.dashboard import stream
 from app.core.config.settings import get_settings
 from app.core.database import get_database
 from app.models import Station, StationEvent
-from app.repositories.dashboard import serialize
+from app.repositories.dashboard import DEMO_SYSTEM_ID, MONITORING_MAX_AGE, serialize
 from app.schemas.auth import Login, Register
 from app.services import auth, registration
+from app.services.access import Access
 from app.services.reporting import parse_period
+from app.web.security import PUBLIC_DEMO_PATHS, is_browser_path
 
 router = APIRouter(include_in_schema=False)
-templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+WEB_DIR = Path(__file__).parent
+templates = Jinja2Templates(directory=WEB_DIR / "templates")
+templates.env.globals["asset_version"] = sha256(
+    b"".join(
+        (WEB_DIR / "static" / name).read_bytes() for name in ("app.css", "app.js", "chart-math.js")
+    )
+).hexdigest()[:12]
+REPORT_PERIODS = {
+    "day": "Последние сутки",
+    "week": "Последняя неделя",
+    "month": "Последний месяц",
+    "quarter": "Последние 3 месяца",
+    "half": "Последние 6 месяцев",
+    "nine": "Последние 9 месяцев",
+    "year": "Последний год",
+    "custom": "Свои даты",
+}
+CATALOG_ACCESS = Access(role="admin", system_id=None, regions=None)
+DEMO_ACCESS = Access(role="manager", system_id=DEMO_SYSTEM_ID, regions=None)
+
+templates.env.filters["local_input"] = lambda value, zone: (
+    datetime.fromisoformat(value)
+    .astimezone(ZoneInfo(zone))
+    .replace(tzinfo=None)
+    .isoformat(timespec="milliseconds")
+)
 templates.env.filters["query"] = lambda value: urlencode(value)
 templates.env.filters["number"] = lambda value: "—" if value is None else f"{value:,.1f}"
 templates.env.filters["clock"] = lambda value, zone="UTC": (
@@ -57,8 +87,12 @@ ERRORS = {
     "user_not_found": "Пользователь не найден.",
     "zone_not_found": "Зона не найдена.",
     "role_forbidden": "Этот экран недоступен для вашей роли.",
+    "demo_not_ready": "Учебный набор ещё не загружен.",
     "station_not_found": "Станция не найдена в вашей зоне.",
     "system_not_found": "Система не найдена. Проверьте её идентификатор.",
+    "no_monitoring_systems": (
+        "Пока нет систем с координатами станций и обновлениями за последние 24 часа."
+    ),
     "database_unavailable": "База данных временно недоступна. Повторите запрос позже.",
     "overloaded": "Сервис занят. Повторите запрос через несколько секунд.",
     "login_rate_limited": "Слишком много попыток входа. Подождите минуту.",
@@ -67,7 +101,7 @@ ERRORS = {
 
 
 def is_browser(request):
-    return request.url.path.startswith("/ui/") or request.url.path in ("/", "/login", "/register")
+    return is_browser_path(path=request.url.path)
 
 
 def error_page(request, status, code, headers=None):
@@ -79,6 +113,7 @@ def error_page(request, status, code, headers=None):
             "message": ERRORS.get(str(code), str(code)),
             "status": status,
             "fragment": request.headers.get("HX-Request") == "true",
+            "public_demo": request.url.path in PUBLIC_DEMO_PATHS,
             "expired": status == 401
             and request.url.path.startswith("/ui/")
             and bool(request.cookies.get("gbfs_refresh")),
@@ -139,7 +174,6 @@ async def login_submit(request: Request):
         )
     except ValidationError:
         raise HTTPException(422, "Проверьте логин, пароль и идентификатор системы") from None
-    from starlette.concurrency import run_in_threadpool
 
     def authenticate():
         with get_database().transaction() as session:
@@ -188,19 +222,72 @@ def logout(request: Request):
 async def context(request, principal, system_id, role):
     if principal.role not in (role, "admin"):
         raise HTTPException(403, "role_forbidden")
-    access = data_access(principal, system_id)
     reads = request.app.state.reads
-    systems = await reads.read(
-        ("*", "systems-ui", access), lambda: reads.query("systems", access=access)
+    selected = system_id or principal.system_id
+    if principal.role == "manager":
+        catalog = await run_in_threadpool(
+            reads.query, "web_systems", None, int(principal.sub), access=CATALOG_ACCESS
+        )
+    else:
+        access = data_access(user=principal, system_id=selected)
+        catalog_id = principal.system_id if principal.role == "operator" else None
+        catalog = await reads.read(
+            (catalog_id or "*", "systems-ui"),
+            lambda: reads.query("web_systems", catalog_id, access=CATALOG_ACCESS),
+        )
+
+    monitoring_ids = await reads.read(
+        (None, "monitoring-systems"),
+        lambda: reads.query("monitoring_system_ids", access=CATALOG_ACCESS),
     )
-    selected = system_id or principal.system_id or (systems[0]["id"] if systems else None)
-    if not selected:
+    if role == "manager":
+        monitoring_ids = monitoring_ids | {DEMO_SYSTEM_ID}
+    systems = [
+        row for row in catalog if row["id"] in monitoring_ids and row.get("region_ids") != []
+    ]
+    if (
+        system_id is None
+        and principal.role != "operator"
+        and selected not in {row["id"] for row in systems}
+        and systems
+    ):
+        selected = systems[0]["id"]
+    if selected is None:
+        raise HTTPException(503, "no_monitoring_systems")
+    system = next((row for row in catalog if row["id"] == selected), None)
+    if principal.role == "manager":
+        if system is None:
+            raise HTTPException(403, "system_forbidden")
+        scope = system["region_ids"]
+        if scope == []:
+            raise HTTPException(403, "scope_empty")
+        access = Access(
+            role="manager", system_id=selected, regions=tuple(scope) if scope is not None else None
+        )
+    elif system is None:
         raise HTTPException(404, "system_not_found")
-    access = data_access(principal, selected)
-    system = next((row for row in systems if row["id"] == selected), None)
-    if system is None:
-        raise HTTPException(404, "system_not_found")
-    return {"user": principal, "system": system, "systems": systems, "access": access}
+
+    system_available = selected in monitoring_ids
+    return {
+        "user": principal,
+        "system": system,
+        "systems": systems,
+        "system_available": system_available,
+        "can_select_system": principal.role != "operator" and len(systems) > int(system_available),
+        "access": access,
+    }
+
+
+def station_labels(rows):
+    names = Counter(row["name"].strip().casefold() for row in rows)
+    return {
+        row["station_id"]: (
+            f"{row['name'].strip() or 'Станция'} · {row['station_id']}"
+            if not row["name"].strip() or names[row["name"].strip().casefold()] > 1
+            else row["name"]
+        )
+        for row in rows
+    }
 
 
 def station_view(row):
@@ -236,11 +323,32 @@ async def operator(
     q: str = "",
     problems: bool = False,
     page: Annotated[int, Query(ge=1)] = 1,
+    station_id: str = "",
+    start: str = "",
+    end: str = "",
+    preset: str | None = None,
+    compare: bool = False,
 ):
-    ctx = await context(request, principal, system_id, "operator")
+    ctx = await context(request=request, principal=principal, system_id=system_id, role="operator")
     system_id = ctx["system"]["id"]
     snapshot = await request.app.state.reads.snapshot(system_id, ctx["access"])
-    rows = [station_view(row) for row in snapshot["stations"]]
+    monitoring_rows = [
+        row
+        for row in snapshot["stations"]
+        if ctx["system_available"]
+        and row["age_seconds"] is not None
+        and row["age_seconds"] <= MONITORING_MAX_AGE.total_seconds()
+        and -90 <= row["lat"] <= 90
+        and -180 <= row["lon"] <= 180
+        and (row["lat"] or row["lon"])
+    ]
+    rows = [
+        station_view(row)
+        for row in monitoring_rows
+        if not station_id or row["station_id"] == station_id
+    ]
+    if station_id and not rows:
+        raise HTTPException(404, "station_not_found")
     fresh = [row for row in rows if row["quality"] == "fresh"]
     selected = [
         row
@@ -249,8 +357,33 @@ async def operator(
         and q.casefold() in f"{row['name']} {row.get('address', '')} {row['station_id']}".casefold()
     ]
     selected.sort(key=lambda row: (row["priority"], row["name"]))
+    labels = station_labels(rows=rows)
+    issues = [row for row in selected if row["issue"]]
+    return_slots = [
+        row["state"]["docks_available"]
+        for row in fresh
+        if row["state"].get("is_installed")
+        and row["state"].get("is_returning")
+        and row["state"].get("docks_available") is not None
+    ]
+    board_filters = {
+        "system_id": system_id,
+        "station_id": station_id,
+        "preset": preset or ("custom" if start or end else "day"),
+        "compare": str(compare).lower(),
+    }
+    if board_filters["preset"] == "custom":
+        board_filters.update(start=start, end=end)
     ctx.update(
+        board_filters=board_filters,
+        live_attention=issues[:8],
+        attention_count=len(issues),
+        fresh_count=len(fresh),
+        return_slots=sum(return_slots) if return_slots else None,
+        live_labels=labels,
+        zone_has_stations=bool(monitoring_rows),
         snapshot=snapshot,
+        station_id=station_id,
         q=q,
         problems=problems,
         page=page,
@@ -262,13 +395,16 @@ async def operator(
             for row in fresh
             if row["state"].get("is_installed") and row["state"].get("is_renting")
         ),
-        problem_count=sum(bool(row["issue"]) for row in rows),
-        stale_count=sum(row["quality"] != "fresh" for row in rows),
         map_data=[
-            {k: row.get(k) for k in ("station_id", "name", "lat", "lon", "quality", "issue")}
+            {
+                **{k: row.get(k) for k in ("station_id", "lat", "lon", "quality", "issue")},
+                "name": labels[row["station_id"]],
+            }
             for row in selected
         ],
     )
+
+    visible_ids = [row["station_id"] for row in rows]
 
     def zone_events():
         with get_database().session() as session:
@@ -277,21 +413,43 @@ async def operator(
                 serialize(row)
                 for row in session.scalars(
                     select(StationEvent)
-                    .where(StationEvent.system_id == system_id)
+                    .where(
+                        StationEvent.system_id == system_id,
+                        StationEvent.station_id.in_(visible_ids),
+                    )
                     .order_by(StationEvent.id.desc())
                     .limit(20)
                 )
             ]
 
-    ctx["events"] = await request.app.state.reads.read(
-        (system_id, "zone-events", ctx["access"]), zone_events
+    ctx["events"] = (
+        await request.app.state.reads.read(
+            (system_id, "zone-events", ctx["access"], station_id), zone_events
+        )
+        if visible_ids
+        else []
     )
-    template = (
-        "operator_board.html"
-        if request.headers.get("HX-Request")
-        and not request.headers.get("HX-History-Restore-Request")
-        else "operator.html"
+    fragment = request.headers.get("HX-Request") and not request.headers.get(
+        "HX-History-Restore-Request"
     )
+    if fragment and request.headers.get("HX-Target") != "operator-dashboard":
+        ctx["live_fragment"] = True
+        return templates.TemplateResponse(request, "operator_board.html", ctx)
+
+    if monitoring_rows:
+        ctx = await report_context(
+            request=request,
+            ctx=ctx,
+            station_id=station_id,
+            start=start,
+            end=end,
+            preset=board_filters["preset"],
+            compare=compare,
+        )
+        monitoring_ids = {row["station_id"] for row in monitoring_rows}
+        ctx["catalog"] = [row for row in ctx["catalog"] if row["station_id"] in monitoring_ids]
+    ctx["operator_view"] = True
+    template = "operator_dashboard.html" if fragment else "operator.html"
     return templates.TemplateResponse(request, template, ctx)
 
 
@@ -355,11 +513,50 @@ async def ui_stream(request: Request, principal: User, system_id: str):
     return await stream(request, system_id, access, principal)
 
 
-async def report_context(request, principal, system_id, station_id, start, end, preset, compare):
-    ctx = await context(request, principal, system_id, "manager")
-    system_id, access = ctx["system"]["id"], ctx["access"]
-    left, right = parse_period(start, end, ctx["system"]["timezone"], preset)
+async def public_demo_context(request):
     reads = request.app.state.reads
+    system = await reads.read(
+        (DEMO_SYSTEM_ID, "public-demo"),
+        lambda: reads.query("public_demo_system", access=CATALOG_ACCESS),
+    )
+    if system is None:
+        raise HTTPException(404, "demo_not_ready")
+    return {"system": system, "system_available": True, "access": DEMO_ACCESS, "public_demo": True}
+
+
+def observed_stock(total):
+    bikes, docks = total["bikes_mean"], total["docks_mean"]
+    if (
+        bikes is None
+        or docks is None
+        or not math.isclose(total["observed_seconds"], total["docks_observed_seconds"])
+    ):
+        return None
+    places = bikes + docks
+    return {"bikes": bikes, "places": places} if places else None
+
+
+async def report_context(request, ctx, station_id, start, end, preset, compare):
+    system_id, access = ctx["system"]["id"], ctx["access"]
+    if preset is not None and preset not in REPORT_PERIODS:
+        raise ValueError("Выберите период из списка")
+    # Старые ссылки и экспорт передают даты без параметра preset.
+    preset = preset or ("custom" if start or end else "month")
+    reads = request.app.state.reads
+    demo = system_id == DEMO_SYSTEM_ID
+    anchor = None
+    if preset != "custom":
+        start = end = ""
+        if demo:
+            anchor = await reads.read(
+                (system_id, "last-observed-bucket", access),
+                lambda: reads.query("last_observed_bucket", system_id, access=access),
+            )
+    elif not start or not end:
+        raise ValueError("Укажите начало и конец периода")
+    left, right = parse_period(
+        start=start, end=end, timezone=ctx["system"]["timezone"], preset=preset, anchor=anchor
+    )
 
     async def load(a, b):
         return await reads.read(
@@ -384,9 +581,19 @@ async def report_context(request, principal, system_id, station_id, start, end, 
                 )
             ]
 
+    report_filters = {"preset": preset, "compare": str(compare).lower()}
+    if not ctx.get("public_demo"):
+        report_filters["system_id"] = system_id
+    if preset == "custom":
+        report_filters.update(start=left.isoformat(), end=right.isoformat())
     ctx.update(
         report=report,
+        report_filters=report_filters,
         previous=previous,
+        stock=observed_stock(total=report["total"]),
+        previous_stock=observed_stock(total=previous["total"]) if previous else None,
+        is_demo=demo,
+        periods=REPORT_PERIODS,
         station_id=station_id or "",
         compare=compare,
         catalog=await reads.read((system_id, "report-catalog", access), catalog),
@@ -395,6 +602,12 @@ async def report_context(request, principal, system_id, station_id, start, end, 
         preset=preset,
     )
     regions = {}
+    station_names = ctx["station_labels"] = station_labels(rows=ctx["catalog"])
+    insights = [
+        row for row in report["insights"] if not station_id or row["station_id"] == station_id
+    ]
+    ctx["attention"] = attention_items(insights=insights, station_names=station_names)
+    ctx["has_insights"] = bool(insights)
     for row in ctx["catalog"]:
         name = row.get("region_id") or "Без региона"
         region = regions.setdefault(name, {"count": 0, "capacity": 0})
@@ -402,6 +615,39 @@ async def report_context(request, principal, system_id, station_id, start, end, 
         region["capacity"] += row.get("capacity") or 0
     ctx["regions"] = regions
     return ctx
+
+
+def attention_items(insights, station_names):
+    items = []
+    for row in insights:
+        key = row["station_id"]
+        if row["quality"] != "fresh":
+            issue = {
+                "stale": "Данные устарели",
+                "invalid": "Данные недостоверны",
+                "unknown": "Нет данных",
+            }.get(row["quality"], "Статус неизвестен")
+            actions = [(issue, "Проверьте связь с источником данных.")]
+        else:
+            actions = []
+            if row.get("renting") is False:
+                actions.append(("Аренда приостановлена", "Проверьте причину блокировки."))
+            if row.get("disabled"):
+                actions.append(("Есть неисправности", "Передайте станцию на обслуживание."))
+            if row["empty_seconds"] >= 600:
+                actions.append(("Станция пустовала", "Проверьте, нужно ли пополнить станцию."))
+            if row["full_seconds"] > 0:
+                actions.append(("Станция была заполнена", "Проверьте, нужно ли освободить места."))
+        if actions:
+            items.append(
+                {
+                    "id": key,
+                    "name": station_names.get(key, key),
+                    "actions": actions,
+                    "as_of": row["as_of"],
+                }
+            )
+    return sorted(items, key=lambda item: item["name"].casefold())
 
 
 @router.get("/ui/manager")
@@ -412,13 +658,52 @@ async def manager(
     station_id: str = "",
     start: str = "",
     end: str = "",
-    preset: str = "month",
+    preset: str | None = None,
     compare: bool = False,
 ):
-    ctx = await report_context(
-        request, principal, system_id, station_id, start, end, preset, compare
+    ctx = await context(request=request, principal=principal, system_id=system_id, role="manager")
+    report = await report_context(
+        request=request,
+        ctx=ctx,
+        station_id=station_id,
+        start=start,
+        end=end,
+        preset=preset,
+        compare=compare,
     )
-    return templates.TemplateResponse(request, "manager.html", ctx)
+    return render_report(request=request, ctx=report)
+
+
+@router.get("/demo")
+async def demo(
+    request: Request,
+    station_id: str = "",
+    start: str = "",
+    end: str = "",
+    preset: str | None = None,
+    compare: bool = False,
+):
+    ctx = await public_demo_context(request=request)
+    report = await report_context(
+        request=request,
+        ctx=ctx,
+        station_id=station_id,
+        start=start,
+        end=end,
+        preset=preset,
+        compare=compare,
+    )
+    return render_report(request=request, ctx=report)
+
+
+def render_report(request, ctx):
+    template = (
+        "manager_board.html"
+        if request.headers.get("HX-Request")
+        and not request.headers.get("HX-History-Restore-Request")
+        else "manager.html"
+    )
+    return templates.TemplateResponse(request, template, ctx)
 
 
 @router.get("/ui/report.csv")
@@ -429,9 +714,43 @@ async def report_csv(
     station_id: str = "",
     start: str = "",
     end: str = "",
-    preset: str = "month",
+    preset: str | None = None,
 ):
-    ctx = await report_context(request, principal, system_id, station_id, start, end, preset, False)
+    ctx = await context(request=request, principal=principal, system_id=system_id, role="manager")
+    report = await report_context(
+        request=request,
+        ctx=ctx,
+        station_id=station_id,
+        start=start,
+        end=end,
+        preset=preset,
+        compare=False,
+    )
+    return render_report_csv(ctx=report)
+
+
+@router.get("/demo/report.csv")
+async def demo_report_csv(
+    request: Request,
+    station_id: str = "",
+    start: str = "",
+    end: str = "",
+    preset: str | None = None,
+):
+    ctx = await public_demo_context(request=request)
+    report = await report_context(
+        request=request,
+        ctx=ctx,
+        station_id=station_id,
+        start=start,
+        end=end,
+        preset=preset,
+        compare=False,
+    )
+    return render_report_csv(ctx=report)
+
+
+def render_report_csv(ctx):
     report = ctx["report"]
     buffer = io.StringIO()
     writer = csv.writer(buffer)
@@ -456,7 +775,7 @@ async def report_csv(
     writer.writerow(
         [
             safe(ctx["system"]["id"]),
-            safe(station_id),
+            safe(ctx["station_id"]),
             ctx["system"]["timezone"],
             report["start"],
             report["end"],
@@ -490,14 +809,12 @@ async def report_csv(
 @router.get("/register")
 def register_page(request: Request):
     with get_database().transaction() as session:
-        systems = registration.systems(session)
+        systems = registration.web_systems(session)
     return templates.TemplateResponse(request, "register.html", {"systems": systems, "values": {}})
 
 
 @router.post("/register")
 async def register_submit(request: Request):
-    from starlette.concurrency import run_in_threadpool
-
     form = await request.form()
     # Сохраняются только несекретные поля для повторного заполнения формы.
     values = {
@@ -540,7 +857,7 @@ async def register_submit(request: Request):
 
     def choices():
         with get_database().transaction() as session:
-            return registration.systems(session)
+            return registration.web_systems(session)
 
     systems = await run_in_threadpool(choices)
     return templates.TemplateResponse(

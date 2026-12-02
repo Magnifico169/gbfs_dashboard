@@ -1,0 +1,13 @@
+<dialog id="report-calendar" class="date-dialog" data-timezone="{{ system.timezone }}"
+        aria-labelledby="calendar-month" aria-describedby="calendar-instruction">
+        <div class="calendar-header">
+            <button type="button" class="quiet" data-calendar-step="-1" aria-label="Предыдущий месяц">Назад</button>
+            <h2 id="calendar-month"></h2>
+            <button type="button" class="quiet" data-calendar-step="1" aria-label="Следующий месяц">Вперёд</button>
+        </div>
+        <p id="calendar-instruction" class="calendar-instruction" role="status">Выберите дату начала периода.</p>
+        <div class="calendar-weekdays" aria-hidden="true">
+            {% for day in ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'] %}<span>{{ day }}</span>{% endfor %}
+        </div>
+        <div class="calendar-days"></div>
+    </dialog>

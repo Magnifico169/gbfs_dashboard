@@ -1,0 +1,53 @@
+{% set report_url = '/demo' if public_demo else '/ui/manager' %}
+{% set export_url = '/demo/report.csv' if public_demo else '/ui/report.csv' %}
+{% set export_params = {'station_id':station_id, 'start':start, 'end':end} %}
+{% if not public_demo %}{% set export_params = dict(export_params, system_id=system.id) %}{% endif %}
+{% set default_metric = 'occupancy' if stock else 'bikes' %}
+<div id="analytics" data-system-timezone="{{ system.timezone }}">
+    <div class="heading analytics-heading">
+        <div>
+            <h1>{{ 'Демо-аналитика' if is_demo else 'Аналитика парка' }}</h1>
+            {% if is_demo %}<p class="muted">Учебные данные. Быстрые периоды отсчитываются от последних наблюдений.</p>{% endif %}
+        </div>
+        <div class="actions">
+            <a class="button quiet" href="{{ export_url }}?{{ export_params|query }}">Скачать CSV</a>
+            <button type="button" class="quiet" data-print>Печать / PDF</button>
+        </div>
+    </div>
+
+    {% include "report_filters.html" %}
+    {% include "report_calendar.html" %}
+    {% if not system_available %}<p class="notice warning">Система недоступна для мониторинга. Нужны координаты всех действующих станций и хотя бы одно обновление состояния транспорта за последние 24 часа.</p>{% endif %}
+
+    <div class="analytics-overview">
+        {% include "availability_chart.html" %}
+
+        {% include "report_stock.html" %}
+
+        <section class="panel attention-panel">
+            <div class="section-title"><h2>Обратите внимание</h2>{% if attention %}<span>{{ attention|length }}</span>{% endif %}</div>
+            <p class="muted">Последняя проверка станций, независимо от периода отчёта.</p>
+            {% if attention %}
+            <ul class="attention-list">
+                {% for item in attention %}
+                <li>
+                    <div class="attention-heading">
+                        {% if station_id %}<strong>{{ item.name }}</strong>{% else %}
+                        <a href="{{ report_url }}?{{ dict(report_filters, station_id=item.id)|query }}">{{ item.name }}</a>
+                        {% endif %}
+                        <time datetime="{{ item.as_of }}">{{ item.as_of|clock(system.timezone) }}</time>
+                    </div>
+                    {% for issue, action in item.actions %}<p><strong>{{ issue }}.</strong> {{ action }}</p>{% endfor %}
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p>{{ 'Станции не требуют вмешательства.' if has_insights else 'Проверка станций ещё не выполнена.' }}</p>
+            {% endif %}
+        </section>
+    </div>
+
+    {% include "manager_details.html" %}
+    {% set chart_report = {'start':report.start,'end':report.end,'series':report.series,'resolution':report.resolution,'profile':report.profile,'forecast':report.forecast} %}
+    <script type="application/json" id="report-data">{{ {'report':chart_report,'previous':{'start':previous.start,'series':previous.series} if previous else none}|tojson }}</script>
+</div>

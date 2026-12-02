@@ -1,0 +1,53 @@
+{% from "system_label.html" import monitoring_options, system_name %}
+<form id="report-filter" class="filters report-filters" method="get" action="{{ report_url }}"
+          hx-get="{{ report_url }}" hx-target="{{ report_target|default('#analytics') }}" hx-swap="outerHTML settle:0ms"
+          hx-trigger="submit, refresh-report" hx-sync="{{ report_sync|default('this:replace') }}" hx-push-url="true"
+          {% if not public_demo %}data-system="{{ system.id }}"{% endif %} data-effective-start="{{ start }}" data-effective-end="{{ end }}">
+        {% if can_select_system %}
+        <label class="system-field">Система
+            <select name="system_id">{{ monitoring_options(systems, system, system_available) }}</select>
+        </label>
+        {% else %}
+        <div class="fixed-system">
+            <span>Система</span>
+            <strong>{{ system_name(system) }}</strong>
+            {% if not public_demo %}<input type="hidden" name="system_id" value="{{ system.id }}">{% endif %}
+        </div>
+        {% endif %}
+        <label>Станция
+            <select name="station_id">
+                <option value="">Вся зона</option>
+                {% for row in catalog %}
+                    <option value="{{ row.station_id }}" {% if row.station_id == station_id %}selected{% endif %}>{{ station_labels[row.station_id] }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>Период
+            <select name="preset">
+                {% for key, label in periods.items() %}<option value="{{ key }}" {% if key == preset %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+        </label>
+        {% for field, label, value, calendar_label in [
+            ('start', 'Начало', start, 'Календарь начала периода'),
+            ('end', 'Конец', end, 'Календарь конца периода'),
+        ] %}
+        <div class="report-date">
+            <label for="report-{{ field }}">{{ label }}</label>
+            <div class="report-date-control">
+                <input id="report-{{ field }}" name="{{ field }}" type="datetime-local" step="any"
+                       value="{{ value|local_input(system.timezone) }}" required {% if preset != 'custom' %}disabled{% endif %}>
+                <button type="button" class="calendar-button" data-report-calendar="{{ field }}"
+                        aria-label="{{ calendar_label }}" aria-haspopup="dialog" aria-controls="report-calendar" title="{{ calendar_label }}">
+                    <span class="calendar-icon" aria-hidden="true"></span>
+                </button>
+            </div>
+        </div>
+        {% endfor %}
+        <div class="report-actions">
+            <label class="check">
+                <input type="checkbox" name="compare" value="true" {% if compare %}checked{% endif %}>
+                Сравнить с периодом той же длительности перед выбранным
+            </label>
+            <span class="muted">{{ system.timezone }}</span>
+        </div>
+    </form>

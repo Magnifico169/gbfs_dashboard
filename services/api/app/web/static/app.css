@@ -211,20 +211,330 @@ p {
 .filters button {
   white-space: nowrap;
 }
+.analytics-heading {
+  margin-bottom: 20px;
+}
+.analytics-heading .muted {
+  margin: 0;
+}
+.report-filters {
+  display: grid;
+  grid-template-columns: minmax(175px, 1.45fr) repeat(2, minmax(0, 1fr)) repeat(2, minmax(158px, 1fr));
+  align-items: start;
+  gap: 10px 14px;
+}
 .report-filters > label {
-  flex: 1 1 220px;
   min-width: 0;
 }
-.report-actions {
-  flex: 1 0 100%;
+.filters label,
+.fixed-system > span {
+  font-size: 0.875rem;
+}
+.fixed-system {
+  min-width: 0;
+  align-self: stretch;
+  color: #4d6258;
+}
+.fixed-system > span {
+  display: block;
+  font-weight: 600;
+}
+.fixed-system strong {
+  display: block;
+  margin-top: 5px;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+  color: #243631;
+}
+.system-field {
+  min-width: 0;
+  max-width: 100%;
+}
+select {
+  text-overflow: ellipsis;
+}
+.report-date {
+  min-width: 0;
+}
+.report-date-control {
   display: flex;
-  flex-wrap: wrap;
+  align-items: stretch;
+  margin-top: 5px;
+}
+.report-date-control input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding-inline: 8px;
+  border-radius: 6px 0 0 6px;
+}
+.report-date-control input::-webkit-calendar-picker-indicator {
+  display: none;
+}
+.calendar-button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+  background: white;
+  color: #33574e;
+  border: 1px solid #cad6cd;
+  border-inline-start: 0;
+  border-radius: 0 6px 6px 0;
+  padding: 0;
+}
+.calendar-icon {
+  position: relative;
+  width: 15px;
+  height: 14px;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  background: linear-gradient(currentColor, currentColor) 0 3px / 100% 1px no-repeat;
+}
+.calendar-icon::before,
+.calendar-icon::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  width: 1.5px;
+  height: 4px;
+  background: currentColor;
+}
+.calendar-icon::before {
+  left: 3px;
+}
+.calendar-icon::after {
+  right: 3px;
+}
+.date-dialog {
+  width: min(390px, calc(100vw - 32px));
+  padding: 18px;
+  color: #243631;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.date-dialog::backdrop {
+  background: #24363155;
+}
+.calendar-header {
+  display: grid;
+  grid-template-columns: max-content 1fr max-content;
   align-items: center;
-  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.calendar-header h2 {
+  margin: 0;
+  text-align: center;
+  text-transform: capitalize;
+  font-size: 1rem;
+}
+.calendar-header button {
+  padding: 6px 8px;
+}
+.calendar-instruction {
+  margin: 0 0 12px;
+  color: #4d6258;
+}
+.date-dialog button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.calendar-weekdays,
+.calendar-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  text-align: center;
+}
+.calendar-weekdays {
+  margin-bottom: 4px;
+  color: #4d6258;
+}
+.calendar-days button {
+  padding: 8px 0;
+}
+.calendar-days button.in-range {
+  background: #dcece5;
+  border-color: #dcece5;
+}
+.calendar-days button[aria-pressed="true"] {
+  background: var(--accent);
+  color: white;
+  border-color: var(--accent);
+}
+.report-filters input:disabled {
+  color: #546962;
+  background: #e2e8e0;
+  border-color: #ccd7ce;
+}
+.report-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.report-actions .check {
+  min-height: 28px;
+}
+.analytics-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(150px, 0.62fr) minmax(225px, 1fr);
+  gap: 16px;
+  margin: 20px 0;
+}
+.analytics-overview .panel {
+  margin-bottom: 0;
+}
+.analytics-overview h2 {
+  margin: 0;
+}
+.analytics-overview .muted,
+.report-details .muted,
+.comparison-note {
+  font-size: 0.875rem;
+}
+.availability-panel {
+  position: relative;
+  --plot-height: 310px;
+}
+.availability-panel .section-title {
+  align-items: center;
+  flex-wrap: wrap;
   gap: 8px 16px;
 }
-.report-actions input[type="checkbox"] {
-  flex-shrink: 0;
+.chart-settings summary,
+.report-details > summary {
+  cursor: pointer;
+  font-weight: 650;
+  color: #33574e;
+}
+.chart-settings-fields {
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: 16px;
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  width: min(364px, calc(100% - 32px));
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  box-shadow: 0 8px 24px #253d3420;
+}
+.chart-settings-fields input[type="color"] {
+  height: 38px;
+  padding: 4px;
+  cursor: pointer;
+}
+.chart-settings-fields .muted {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.chart-settings-fields .check {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.comparison-note {
+  padding: 8px 12px;
+  background: #f0eff7;
+  border-radius: 6px;
+}
+.attention-panel .section-title span {
+  color: #75541f;
+  background: #fbebcb;
+  padding: 0 8px;
+  border-radius: 8px;
+}
+.attention-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+}
+.attention-list li {
+  border-top: 1px solid var(--line);
+  padding: 12px 4px 12px 0;
+}
+.attention-heading {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-weight: 650;
+}
+.attention-heading time {
+  color: #546962;
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+.attention-list p {
+  margin: 4px 0 0;
+}
+.overview-summary .muted {
+  margin-bottom: 12px;
+}
+.occupancy-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  margin: 12px 0;
+  font-size: clamp(18px, 2vw, 26px);
+}
+.occupancy-count strong {
+  font-size: clamp(25px, 2.8vw, 38px);
+  line-height: 1;
+}
+.overview-summary meter {
+  display: block;
+  width: 100%;
+  height: 14px;
+  accent-color: var(--accent);
+}
+.overview-counts {
+  grid-template-columns: 1fr;
+  margin: 12px 0;
+}
+.overview-counts dt {
+  color: #4d6258;
+}
+.overview-counts dd {
+  font-size: 1.6rem;
+  font-weight: 650;
+}
+.operator-station-details {
+  margin-top: 16px;
+}
+.operator-station-details .station-map {
+  height: 330px;
+  margin-top: 14px;
+}
+.report-details > summary {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.station-map-links {
+  display: grid;
+  gap: 6px;
+  max-height: 12rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.map-empty {
+  display: grid;
+  place-items: center;
+  height: 160px;
+  padding: 16px;
+  color: #4d6258;
 }
 label {
   display: block;
@@ -466,6 +776,22 @@ footer {
   .workspace {
     grid-template-columns: 1fr;
   }
+  .analytics-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .analytics-overview > :first-child {
+    grid-column: 1 / -1;
+  }
+  .report-filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .report-filters .system-field,
+  .report-filters .fixed-system {
+    grid-column: span 2;
+  }
+  .availability-panel {
+    --plot-height: 245px;
+  }
   .metrics {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -485,14 +811,23 @@ footer {
     align-items: start;
     flex-direction: column;
   }
+  .analytics-heading {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
 }
 @media (max-width: 600px) {
-  .report-filters > label {
-    flex-basis: 100%;
+  .report-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .report-actions button {
-    width: 100%;
+  .report-filters .system-field,
+  .report-filters .fixed-system {
+    grid-column: 1 / -1;
   }
+  .analytics-overview {
+    grid-template-columns: 1fr;
+  }
+
   .admin-title {
     font-size: clamp(22px, 7vw, 34px);
     overflow-wrap: anywhere;
@@ -544,6 +879,11 @@ footer {
     display: none;
   }
 }
+@media (max-width: 430px) {
+  .report-date {
+    grid-column: 1 / -1;
+  }
+}
 @media screen {
   .station-ranking {
     max-height: min(55vh, 30rem);
@@ -578,8 +918,18 @@ footer {
     border: 1px solid #bbb;
     padding: 15px;
   }
-  .workspace {
+  .workspace,
+  .analytics-overview {
     display: block;
+  }
+  .analytics-overview .panel {
+    margin-bottom: 12px;
+  }
+  .attention-list {
+    max-height: none;
+  }
+  .chart-settings {
+    display: none;
   }
   .ranking-panel {
     break-inside: auto;
