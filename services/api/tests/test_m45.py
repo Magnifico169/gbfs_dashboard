@@ -22,7 +22,7 @@ from app.models.auth import UserScope, Zone
 from app.repositories.dashboard import DEMO_SYSTEM_ID, DEMO_SYSTEM_MARKER
 from app.repositories.reports import ReportRepository
 from app.services.access import Access
-from app.services.reporting import metrics, parse_period, segments
+from app.services.reporting import metrics, parse_calendar_period, parse_period, segments
 
 
 def ui_login(client, name):
@@ -236,6 +236,8 @@ def test_public_demo_has_no_login_and_is_scoped_to_synthetic_data(auth_env):
     assert 'name="system_id"' not in page.text
     assert 'hx-get="/demo"' in page.text
     assert 'href="/demo/report.csv?' in page.text
+    assert page.text.count("data-report-calendar") == 1
+    assert 'id="report-start"' in page.text and 'id="report-end"' in page.text
     assert 'value="demo-only"' in page.text
     assert 'value="s1"' not in page.text
     assert client.get("/demo", params={"station_id": "s1"}).status_code == 404
@@ -252,6 +254,20 @@ def test_public_demo_has_no_login_and_is_scoped_to_synthetic_data(auth_env):
     assert exported.status_code == 200
     rows = list(csv.reader(io.StringIO(exported.text.lstrip("\ufeff"))))
     assert rows[1][:2] == [DEMO_SYSTEM_ID, "demo-only"]
+    selected_day = client.get(
+        "/demo",
+        headers={"HX-Request": "true"},
+        params={"station_id": "demo-only", "days": "2024-10-27/2024-10-27"},
+    )
+    assert selected_day.status_code == 200
+    assert 'data-effective-start="2024-10-27T00:00:00+00:00"' in selected_day.text
+    assert 'data-effective-end="2024-10-28T00:00:00+00:00"' in selected_day.text
+
+
+@pytest.mark.parametrize(("day", "hours"), [("2024-03-31", 23), ("2024-10-27", 25)])
+def test_calendar_day_uses_local_midnights(day, hours):
+    start, end = parse_calendar_period(days=f"{day}/{day}", timezone="Europe/Berlin")
+    assert end - start == timedelta(hours=hours)
 
 
 def test_public_demo_rejects_an_unmarked_system(auth_env):

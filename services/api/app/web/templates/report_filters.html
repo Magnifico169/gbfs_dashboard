@@ -27,22 +27,19 @@
                 {% for key, label in periods.items() %}<option value="{{ key }}" {% if key == preset %}selected{% endif %}>{{ label }}</option>{% endfor %}
             </select>
         </label>
-        {% for field, label, value, calendar_label in [
-            ('start', 'Начало', start, 'Календарь начала периода'),
-            ('end', 'Конец', end, 'Календарь конца периода'),
-        ] %}
-        <div class="report-date">
-            <label for="report-{{ field }}">{{ label }}</label>
-            <div class="report-date-control">
+        <div class="report-dates">
+            {% for field, label, value in [('start', 'Начало', start), ('end', 'Конец', end)] %}
+            <label for="report-{{ field }}">{{ label }}
                 <input id="report-{{ field }}" name="{{ field }}" type="datetime-local" step="any"
                        value="{{ value|local_input(system.timezone) }}" required {% if preset != 'custom' %}disabled{% endif %}>
-                <button type="button" class="calendar-button" data-report-calendar="{{ field }}"
-                        aria-label="{{ calendar_label }}" aria-haspopup="dialog" aria-controls="report-calendar" title="{{ calendar_label }}">
-                    <span class="calendar-icon" aria-hidden="true"></span>
-                </button>
-            </div>
+            </label>
+            {% endfor %}
+            <button type="button" name="calendar" class="calendar-button" data-report-calendar
+                    aria-haspopup="dialog" aria-controls="report-calendar">
+                <span class="calendar-icon" aria-hidden="true"></span> Календарь
+            </button>
+            <input type="hidden" name="days" disabled>
         </div>
-        {% endfor %}
         <div class="report-actions">
             <label class="check">
                 <input type="checkbox" name="compare" value="true" {% if compare %}checked{% endif %}>

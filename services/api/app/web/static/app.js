@@ -480,7 +480,7 @@ const calendarDayLabel = new Intl.DateTimeFormat("ru-RU", {
 
 function renderCalendar(dialog, monthStart) {
   const month = monthStart.toISOString().slice(0, 7);
-  const today = dialog.dataset.latest.slice(0, 10);
+  const today = dialog.dataset.today;
   const first = dialog.dataset.rangeStart || dialog.dataset.startDate;
   const last = dialog.dataset.rangeStart || dialog.dataset.endDate;
   dialog.dataset.month = month;
@@ -509,6 +509,17 @@ function renderCalendar(dialog, monthStart) {
   }
 }
 
+function setCalendarMode(dialog, mode) {
+  dialog.dataset.mode = mode;
+  delete dialog.dataset.rangeStart;
+  for (const button of dialog.querySelectorAll("[data-calendar-mode]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.calendarMode === mode));
+  }
+  dialog.querySelector("#calendar-instruction").textContent =
+    mode === "day" ? "Выберите день." : "Выберите начало диапазона.";
+  renderCalendar(dialog, new Date(dialog.dataset.month + "-01T00:00:00Z"));
+}
+
 function openCalendar(trigger) {
   const fields = trigger.form.elements;
   const dialog = document.querySelector("#report-calendar");
@@ -516,50 +527,41 @@ function openCalendar(trigger) {
     new Intl.DateTimeFormat("en-GB", {
       timeZone: dialog.dataset.timezone,
       year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-    }).formatToParts(new Date()).map(({type, value}) => [type, value]),
+    }).formatToParts(new Date()).map(({ type, value }) => [type, value]),
   );
   const today = parts.year + "-" + parts.month + "-" + parts.day;
-  dialog.dataset.latest = today + "T" + parts.hour + ":" + parts.minute + ":" + parts.second;
-  const date = fields[trigger.dataset.reportCalendar].value.slice(0, 10) || today;
-  const [first, last] = [fields.start.value.slice(0, 10), fields.end.value.slice(0, 10)]
-    .map((value) => value || date).sort();
-  dialog.dataset.startDate = first;
-  dialog.dataset.endDate = last;
-  delete dialog.dataset.rangeStart;
-  dialog.querySelector("#calendar-instruction").textContent = "Выберите дату начала периода.";
-  renderCalendar(dialog, new Date(date.slice(0, 7) + "-01T00:00:00Z"));
+  const start = fields.start.value.slice(0, 10) || today;
+  const end = fields.end.valueAsNumber;
+  const lastDay = Number.isFinite(end) ? new Date(end - 1).toISOString().slice(0, 10) : start;
+  const date = lastDay <= today ? lastDay : today;
+  dialog.dataset.today = today;
+  dialog.dataset.startDate = start;
+  dialog.dataset.endDate = lastDay;
+  dialog.dataset.month = date.slice(0, 7);
+  setCalendarMode(dialog, "day");
   dialog.showModal();
   dialog.querySelector('[data-calendar-date="' + date + '"]:enabled')?.focus();
 }
 
 function selectCalendarDate(dialog, date) {
-  if (!dialog.dataset.rangeStart) {
+  if (dialog.dataset.mode === "range" && !dialog.dataset.rangeStart) {
     dialog.dataset.rangeStart = date;
     const label = calendarDayLabel.format(new Date(date + "T00:00:00Z"));
     dialog.querySelector("#calendar-instruction").textContent = "Начало — " + label + " Выберите дату конца.";
     renderCalendar(dialog, new Date(dialog.dataset.month + "-01T00:00:00Z"));
-    dialog.querySelector('[aria-pressed="true"]').focus();
+    dialog.querySelector('.calendar-days [aria-pressed="true"]').focus();
     return;
   }
 
-  const [first, last] = [dialog.dataset.rangeStart, date].sort();
-  const fields = document.querySelector("#report-filter").elements;
-  const startTime = fields.start.value.split("T")[1] || "00:00";
-  const endTime = fields.end.value.split("T")[1] || "23:59:59";
-  const latest = dialog.dataset.latest;
-  fields.start.value = first + "T" + startTime;
-  fields.end.value = last + "T" + endTime;
-  if (last === latest.slice(0, 10) && fields.end.value > latest) fields.end.value = latest;
-  if (fields.start.valueAsNumber >= fields.end.valueAsNumber) {
-    fields.start.value = first + "T00:00";
-    fields.end.value = last === latest.slice(0, 10) ? latest : last + "T23:59:59";
-  }
-
+  const days = [dialog.dataset.rangeStart || date, date].sort().join("/");
+  const form = document.querySelector("#report-filter");
+  const fields = form.elements;
+  fields.days.value = days;
+  fields.days.disabled = false;
   fields.preset.value = "custom";
-  fields.start.disabled = fields.end.disabled = false;
+  fields.start.disabled = fields.end.disabled = true;
   dialog.close();
-  fields.start.dispatchEvent(new Event("change", { bubbles: true }));
+  htmx.trigger(form, "refresh-report");
 }
 
 let reportTimer;
@@ -618,10 +620,12 @@ document.addEventListener("click", (event) => {
     }
     return;
   }
-  const calendarAction = event.target.closest("[data-calendar-date], [data-calendar-step]");
+  const calendarAction = event.target.closest("[data-calendar-date], [data-calendar-step], [data-calendar-mode]");
   if (calendarAction) {
     const dialog = calendarAction.closest("dialog");
-    if (calendarAction.dataset.calendarStep) {
+    if (calendarAction.dataset.calendarMode) {
+      setCalendarMode(dialog, calendarAction.dataset.calendarMode);
+    } else if (calendarAction.dataset.calendarStep) {
       const month = new Date(dialog.dataset.month + "-01T00:00:00Z");
       month.setUTCMonth(month.getUTCMonth() + Number(calendarAction.dataset.calendarStep));
       renderCalendar(dialog, month);
@@ -686,7 +690,10 @@ document.body.addEventListener("htmx:configRequest", (event) => {
     parameters.q = filters.q.value;
     if (filters.problems.checked) parameters.problems = "true";
   }
-  if (elt.id === "report-filter" && parameters.preset === "custom") {
+  if (elt.id === "report-filter" && parameters.days) {
+    elt.elements.days.disabled = true;
+    elt.elements.start.disabled = elt.elements.end.disabled = false;
+  } else if (elt.id === "report-filter" && parameters.preset === "custom") {
     for (const [name, key] of [["start", "effectiveStart"], ["end", "effectiveEnd"]]) {
       const input = elt.elements[name];
       if (input.value === input.dataset.initialValue) parameters[name] = elt.dataset[key];

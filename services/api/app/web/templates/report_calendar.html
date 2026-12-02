@@ -5,7 +5,11 @@
             <h2 id="calendar-month"></h2>
             <button type="button" class="quiet" data-calendar-step="1" aria-label="Следующий месяц">Вперёд</button>
         </div>
-        <p id="calendar-instruction" class="calendar-instruction" role="status">Выберите дату начала периода.</p>
+        <div class="calendar-modes" role="group" aria-label="Что выбрать">
+            <button type="button" class="quiet" data-calendar-mode="day" aria-pressed="true">День</button>
+            <button type="button" class="quiet" data-calendar-mode="range" aria-pressed="false">Диапазон</button>
+        </div>
+        <p id="calendar-instruction" class="calendar-instruction" role="status">Выберите день.</p>
         <div class="calendar-weekdays" aria-hidden="true">
             {% for day in ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'] %}<span>{{ day }}</span>{% endfor %}
         </div>

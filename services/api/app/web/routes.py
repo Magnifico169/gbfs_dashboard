@@ -27,7 +27,7 @@ from app.repositories.dashboard import DEMO_SYSTEM_ID, MONITORING_MAX_AGE, seria
 from app.schemas.auth import Login, Register
 from app.services import auth, registration
 from app.services.access import Access
-from app.services.reporting import parse_period
+from app.services.reporting import parse_calendar_period, parse_period
 from app.web.security import PUBLIC_DEMO_PATHS, is_browser_path
 
 router = APIRouter(include_in_schema=False)
@@ -366,14 +366,18 @@ async def operator(
         and row["state"].get("is_returning")
         and row["state"].get("docks_available") is not None
     ]
+    days = request.query_params.get("days")
     board_filters = {
         "system_id": system_id,
         "station_id": station_id,
-        "preset": preset or ("custom" if start or end else "day"),
+        "preset": preset or ("custom" if days or start or end else "day"),
         "compare": str(compare).lower(),
     }
     if board_filters["preset"] == "custom":
-        board_filters.update(start=start, end=end)
+        if days:
+            board_filters["days"] = days
+        else:
+            board_filters.update(start=start, end=end)
     ctx.update(
         board_filters=board_filters,
         live_attention=issues[:8],
@@ -540,8 +544,10 @@ async def report_context(request, ctx, station_id, start, end, preset, compare):
     system_id, access = ctx["system"]["id"], ctx["access"]
     if preset is not None and preset not in REPORT_PERIODS:
         raise ValueError("Выберите период из списка")
+    days = request.query_params.get("days")
     # Старые ссылки и экспорт передают даты без параметра preset.
-    preset = preset or ("custom" if start or end else "month")
+    preset = preset or ("custom" if days or start or end else "month")
+    timezone = ctx["system"]["timezone"]
     reads = request.app.state.reads
     demo = system_id == DEMO_SYSTEM_ID
     anchor = None
@@ -552,11 +558,14 @@ async def report_context(request, ctx, station_id, start, end, preset, compare):
                 (system_id, "last-observed-bucket", access),
                 lambda: reads.query("last_observed_bucket", system_id, access=access),
             )
-    elif not start or not end:
+    elif not days and (not start or not end):
         raise ValueError("Укажите начало и конец периода")
-    left, right = parse_period(
-        start=start, end=end, timezone=ctx["system"]["timezone"], preset=preset, anchor=anchor
-    )
+    if preset == "custom" and days:
+        left, right = parse_calendar_period(days=days, timezone=timezone)
+    else:
+        left, right = parse_period(
+            start=start, end=end, timezone=timezone, preset=preset, anchor=anchor
+        )
 
     async def load(a, b):
         return await reads.read(
