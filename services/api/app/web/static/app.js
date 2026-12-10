@@ -530,9 +530,11 @@ function openCalendar(trigger) {
     }).formatToParts(new Date()).map(({ type, value }) => [type, value]),
   );
   const today = parts.year + "-" + parts.month + "-" + parts.day;
-  const start = fields.start.value.slice(0, 10) || today;
+  const pendingDays = fields.days.disabled ? [] : fields.days.value.split("/");
+  const start = pendingDays[0] || fields.start.value.slice(0, 10) || today;
   const end = fields.end.valueAsNumber;
-  const lastDay = Number.isFinite(end) ? new Date(end - 1).toISOString().slice(0, 10) : start;
+  const lastDay = pendingDays[1] ||
+    (Number.isFinite(end) ? new Date(end - 1).toISOString().slice(0, 10) : start);
   const date = lastDay <= today ? lastDay : today;
   dialog.dataset.today = today;
   dialog.dataset.startDate = start;
@@ -556,6 +558,7 @@ function selectCalendarDate(dialog, date) {
   const days = [dialog.dataset.rangeStart || date, date].sort().join("/");
   const form = document.querySelector("#report-filter");
   const fields = form.elements;
+  clearTimeout(reportTimer);
   fields.days.value = days;
   fields.days.disabled = false;
   fields.preset.value = "custom";
@@ -571,6 +574,7 @@ document.addEventListener("change", (event) => {
   if (form?.id === "report-filter") {
     clearTimeout(reportTimer);
     const fields = form.elements;
+    if (["preset", "start", "end"].includes(input.name)) fields.days.disabled = true;
     if (input.name === "preset") {
       fields.start.disabled = fields.end.disabled = input.value !== "custom";
     }
@@ -691,7 +695,8 @@ document.body.addEventListener("htmx:configRequest", (event) => {
     if (filters.problems.checked) parameters.problems = "true";
   }
   if (elt.id === "report-filter" && parameters.days) {
-    elt.elements.days.disabled = true;
+    delete parameters.start;
+    delete parameters.end;
     elt.elements.start.disabled = elt.elements.end.disabled = false;
   } else if (elt.id === "report-filter" && parameters.preset === "custom") {
     for (const [name, key] of [["start", "effectiveStart"], ["end", "effectiveEnd"]]) {
