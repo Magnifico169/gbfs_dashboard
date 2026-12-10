@@ -1,7 +1,7 @@
 """Непересекающиеся уровни отчёта, границы дочитываются до 10 минут."""
 
 from calendar import monthrange
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 SUM_FIELDS = (
@@ -62,11 +62,12 @@ def metrics(row):
     }
 
 
-def parse_period(start, end, timezone, preset="month"):
+def parse_period(start, end, timezone, preset="month", anchor=None):
     zone = ZoneInfo(timezone)
     now = datetime.now(UTC)
     if not start and not end:
-        local = now.astimezone(zone)
+        right = min(anchor, now) if anchor else now
+        local = right.astimezone(zone)
         if preset in ("day", "week"):
             left = local - timedelta(days=1 if preset == "day" else 7)
         else:
@@ -74,7 +75,7 @@ def parse_period(start, end, timezone, preset="month"):
             year, month = divmod(local.year * 12 + local.month - 1 - months, 12)
             day = min(local.day, monthrange(year, month + 1)[1])
             left = local.replace(year=year, month=month + 1, day=day)
-        return left.astimezone(UTC), now
+        return left.astimezone(UTC), right
     if not start or not end:
         raise ValueError("Укажите начало и конец интервала")
 
@@ -96,3 +97,28 @@ def parse_period(start, end, timezone, preset="month"):
     if right > now + timedelta(seconds=60):
         raise ValueError("Конец отчёта не может быть в будущем")
     return left, right
+
+
+def parse_calendar_period(days, timezone):
+    try:
+        first, last = map(date.fromisoformat, days.split("/"))
+    except ValueError:
+        raise ValueError("Укажите две даты периода в календаре") from None
+
+    zone = ZoneInfo(timezone)
+    now = datetime.now(UTC)
+    today = now.astimezone(zone).date()
+    if first > last:
+        raise ValueError("Начало периода не может быть позже его конца")
+    if last > today:
+        raise ValueError("Конец отчёта не может быть в будущем")
+
+    # Полуоткрытый интервал включает последний выбранный день.
+    start = datetime.combine(first, time.min, tzinfo=zone)
+    end = (
+        now if last == today else datetime.combine(last + timedelta(days=1), time.min, tzinfo=zone)
+    )
+    try:
+        return parse_period(start=start.isoformat(), end=end.isoformat(), timezone=timezone)
+    except OverflowError:
+        raise ValueError("Даты выходят за допустимые границы отчёта") from None

@@ -8,12 +8,12 @@
         <title>{% block title %}GBFS · Панель управления{% endblock %}</title>
         <link rel="stylesheet" href="/static/vendor/leaflet.css">
         <link rel="stylesheet" href="/static/vendor/uPlot.min.css">
-        <link rel="stylesheet" href="/static/app.css">
+        <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
         <script defer src="/static/vendor/htmx.min.js"></script>
         <script defer src="/static/vendor/leaflet.js"></script>
         <script defer src="/static/vendor/uPlot.iife.min.js"></script>
-        <script defer src="/static/chart-math.js"></script>
-        <script defer src="/static/app.js"></script>
+        <script defer src="/static/chart-math.js?v={{ asset_version }}"></script>
+        <script defer src="/static/app.js?v={{ asset_version }}"></script>
     </head>
     <body hx-history="false">
         <a class="skip" href="#main">К содержимому</a>
@@ -26,7 +26,7 @@
             {% block content %}{% endblock %}
         </main>
         <footer>
-            GBFS Dashboard <span>Данные источника · {{ system.timezone if system else 'Время указано в часовом поясе системы' }}</span>
+            GBFS Dashboard <span data-footer-timezone>{{ system.timezone if system else 'Время указано в часовом поясе системы' }}</span>
         </footer>
     </body>
 </html>

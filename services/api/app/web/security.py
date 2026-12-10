@@ -5,6 +5,12 @@ from urllib.parse import urlsplit
 
 from starlette.responses import JSONResponse
 
+PUBLIC_DEMO_PATHS = ("/demo", "/demo/report.csv")
+
+
+def is_browser_path(path: str) -> bool:
+    return path.startswith("/ui/") or path in ("/", "/login", "/register", *PUBLIC_DEMO_PATHS)
+
 
 class BrowserSecurityMiddleware:
     def __init__(self, app):
@@ -17,7 +23,7 @@ class BrowserSecurityMiddleware:
         scope.setdefault("state", {})["request_id"] = request_id
         headers = dict(scope.get("headers", []))
         path = scope["path"]
-        browser = path.startswith("/ui/") or path in ("/", "/login", "/register")
+        browser = is_browser_path(path=path)
         if browser and scope["method"] not in ("GET", "HEAD", "OPTIONS"):
             origin = headers.get(b"origin", b"").decode()
             host = headers.get(b"host", b"").decode()

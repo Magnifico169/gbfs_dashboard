@@ -1,8 +1,8 @@
 """Запросы чтения; ORM-объекты не выходят за время жизни сессии."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -14,6 +14,18 @@ from app.models import (
     StationRollup,
     StationStatus,
     System,
+    SystemSetting,
+)
+from app.models.auth import UserAccount, UserScope, Zone
+
+DEMO_SYSTEM_ID = "__gbfs_dashboard_report_demo__"
+DEMO_SYSTEM_MARKER = "gbfs-dashboard/report-data/v1"
+MONITORING_MAX_AGE = timedelta(hours=24)
+
+MAPPABLE_STATION = and_(
+    Station.lat.between(-90, 90),
+    Station.lon.between(-180, 180),
+    (Station.lat != 0) | (Station.lon != 0),
 )
 
 
@@ -31,6 +43,81 @@ class DashboardRepository:
 
     def systems(self) -> list[dict]:
         return [serialize(row) for row in self.session.scalars(select(System).order_by(System.id))]
+
+    def web_systems(self, system_id=None, manager_id=None) -> list[dict]:
+        query = select(
+            System.id,
+            System.name,
+            System.timezone,
+            SystemSetting.location,
+            SystemSetting.country_code,
+        ).outerjoin(SystemSetting, SystemSetting.system_id == System.id)
+        if system_id is not None:
+            query = query.where(System.id == system_id)
+        if manager_id is not None:
+            query = (
+                query.add_columns(Zone.region_ids)
+                .join(UserScope, UserScope.system_id == System.id)
+                .join(Zone, and_(Zone.id == UserScope.zone_id, Zone.system_id == System.id))
+                .join(UserAccount, UserAccount.id == UserScope.user_id)
+                .where(
+                    UserAccount.id == manager_id,
+                    UserAccount.active.is_(True),
+                    UserAccount.role_id == "manager",
+                )
+            )
+        systems = [dict(row) for row in self.session.execute(query.order_by(System.id)).mappings()]
+        for system in systems:
+            if system["id"] == DEMO_SYSTEM_ID:
+                system.update(location="Москва", country_code="RU")
+        return systems
+
+    def public_demo_system(self) -> dict | None:
+        registered_feed = select(SystemSetting.system_id).where(
+            SystemSetting.system_id == DEMO_SYSTEM_ID
+        )
+        system = self.session.scalar(
+            select(System).where(
+                System.id == DEMO_SYSTEM_ID,
+                System.operator == DEMO_SYSTEM_MARKER,
+                ~registered_feed.exists(),
+            )
+        )
+        if system is None:
+            return None
+        return {**serialize(system), "location": "Москва", "country_code": "RU"}
+
+    def monitoring_system_ids(self) -> set[str]:
+        cutoff = datetime.now(UTC) - MONITORING_MAX_AGE
+        current = (
+            select(StationCurrent.station_id)
+            .join(
+                Station,
+                and_(
+                    Station.system_id == StationCurrent.system_id,
+                    Station.station_id == StationCurrent.station_id,
+                ),
+            )
+            .where(
+                StationCurrent.system_id == System.id,
+                StationCurrent.checked_at >= cutoff,
+                StationCurrent.reported_at >= cutoff,
+                Station.valid_to.is_(None),
+                MAPPABLE_STATION,
+            )
+        )
+        unmapped = select(Station.id).where(
+            Station.system_id == System.id, Station.valid_to.is_(None), ~MAPPABLE_STATION
+        )
+        query = select(System.id).where(current.exists(), ~unmapped.exists())
+        return set(self.session.scalars(query))
+
+    def last_observed_bucket(self, system_id):
+        return self.session.scalar(
+            select(func.max(StationRollup.bucket_end)).where(
+                StationRollup.system_id == system_id, StationRollup.observed_seconds > 0
+            )
+        )
 
     def catalog(self, system_id: str, limit: int, after: str) -> dict:
         if self.session.get(System, system_id) is None:

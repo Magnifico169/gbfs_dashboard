@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.api.auth import require_admin
@@ -14,6 +14,7 @@ from app.api.deps import get_session
 from app.models import IngestRun, Region, RollupCursor, StationQuarantine, System, SystemSetting
 from app.models.auth import AuditLog, UserAccount, UserScope, Zone
 from app.repositories.accounts import AccountRepository, audit
+from app.repositories.dashboard import DashboardRepository
 from app.schemas.auth import RoleName, UserCreate, Username, UserUpdate, ZoneCreate
 from app.services.auth import Principal
 from app.web.routes import User, templates
@@ -125,16 +126,27 @@ def quarantine(request: Request, repo: AdminAccounts, system_id: str = "", befor
 
 @router.get("/systems")
 def systems(request: Request, repo: AdminAccounts, q: str = "", after: str = ""):
-    query = select(SystemSetting).where(SystemSetting.system_id > after)
+    query = (
+        select(SystemSetting, System.name)
+        .outerjoin(System, System.id == SystemSetting.system_id)
+        .where(SystemSetting.system_id > after)
+    )
     if q:
-        query = query.where(SystemSetting.system_id.icontains(q, autoescape=True))
-    rows = list(repo.session.scalars(query.order_by(SystemSetting.system_id).limit(PAGE + 1)))
+        query = query.where(
+            or_(
+                SystemSetting.system_id.icontains(q, autoescape=True),
+                System.name.icontains(q, autoescape=True),
+                SystemSetting.location.icontains(q, autoescape=True),
+                SystemSetting.country_code.icontains(q, autoescape=True),
+            )
+        )
+    rows = repo.session.execute(query.order_by(SystemSetting.system_id).limit(PAGE + 1)).all()
     return page(
         request=request,
         section="systems",
         rows=rows[:PAGE],
         q=q,
-        next_system=rows[PAGE - 1].system_id if len(rows) > PAGE else None,
+        next_system=rows[PAGE - 1][0].system_id if len(rows) > PAGE else None,
     )
 
 
@@ -258,8 +270,8 @@ def remove_scope(repo: AdminAccounts, user_id: int, system_id: SystemId):
 
 
 def zone_options(repo, system_id):
-    systems = repo.session.scalars(select(System.id).order_by(System.id)).all()
-    selected = system_id or (systems[0] if systems else "")
+    systems = DashboardRepository(repo.session).web_systems()
+    selected = system_id or (systems[0]["id"] if systems else "")
     options = []
     if selected:
         repo.default_zone(system_id=selected)

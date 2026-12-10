@@ -1,6 +1,14 @@
 /* Общая математика графиков: неизвестное не превращается в ноль. */
 (function (root) {
   function average(row, field = "bikes") {
+    if (field === "occupancy") {
+      const covered = row.observed_seconds;
+      const difference = Math.abs(covered - row.docks_observed_seconds);
+      const places = row.bikes_seconds + row.docks_seconds;
+      return covered > 0 && difference <= covered * 1e-9 && places > 0
+        ? 100 * row.bikes_seconds / places
+        : null;
+    }
     const coverage =
       row[field === "docks" ? "docks_observed_seconds" : "observed_seconds"];
     return coverage > 0 ? row[field + "_seconds"] / coverage : null;
@@ -46,7 +54,7 @@
     }
     return [time, values];
   }
-  function alignPrevious(rows, times, shift) {
+  function alignPrevious(rows, times, shift, field = "bikes") {
     let index = 0;
     return times.map((time) => {
       const original = time - shift;
@@ -57,7 +65,7 @@
         index++;
       const row = rows[index];
       return row && Date.parse(row.bucket_start) / 1000 <= original
-        ? average(row)
+        ? average(row, field)
         : null;
     });
   }

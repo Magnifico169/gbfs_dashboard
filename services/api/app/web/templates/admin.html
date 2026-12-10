@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "system_label.html" import system_name, system_option %}
 {% set sections = [('ingest', '', 'Приём'), ('quarantine', '/quarantine', 'Карантин'), ('systems', '/systems', 'Системы'), ('storage', '/storage', 'Хранилище'), ('users', '/users', 'Пользователи'), ('zones', '/zones', 'Зоны'), ('audit', '/audit', 'Журнал действий')] %}
 {% set roles = {"operator": "Оператор", "manager": "Менеджер", "admin": "Администратор"} %}
 {% set statuses = {"ok": "Успех", "not_modified": "Без изменений", "error": "Ошибка"} %}
@@ -18,9 +19,10 @@
 {% endmacro %}
 {% macro system_picker() %}
     {% if systems %}
-        <form method="get" class="filters">
-            <label>Система <select name="system_id">{% for id in systems %}<option {% if id == system_id %}selected{% endif %}>{{ id }}</option>{% endfor %}</select></label>
-            <button>Выбрать</button>
+        <form method="get" class="filters" data-auto-submit>
+            <label class="system-field">Система
+                <select name="system_id">{% for item in systems %}{{ system_option(item, system_id) }}{% endfor %}</select>
+            </label>
         </form>
 {% else %}<p>Справочники систем ещё не загружены.</p>{% endif %}
 {% endmacro %}
@@ -114,7 +116,7 @@
     <h2>Реестр систем</h2>
     <form class="filters">
         <label>
-            Идентификатор системы
+            Название, город, код страны или ID
             <input type="search" name="q" value="{{ q }}"></label><button>Найти</button>
     </form>
     <div class="table-wrap">
@@ -127,7 +129,9 @@
                 </tr>
             </thead>
             <tbody>
-                {% for r in rows %}<tr><td><a href="/ui/admin?{{ {'system_id':r.system_id}|query }}">{{ r.system_id }}</a><br><small>{{ r.discovery_url }}</small></td><td>{{ registry.get(r.registry_status, 'Локальная') }}</td><td>
+                {% for r, name in rows %}<tr>
+                    <td><a href="/ui/admin?{{ {'system_id':r.system_id}|query }}">{{ system_name({'name':name or r.system_id,'location':r.location,'country_code':r.country_code}) }}</a>
+                    <br><small>{{ r.system_id if name and name != r.system_id else '' }}{% if name and name != r.system_id %}<br>{% endif %}{{ r.discovery_url }}</small></td><td>{{ registry.get(r.registry_status, 'Локальная') }}</td><td>
                     <form class="filters" method="post">
                         <input type="hidden" name="system_id" value="{{ r.system_id }}">
                         <label class="check"><input name="enabled"

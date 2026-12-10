@@ -1,0 +1,54 @@
+{% set report_url = '/ui/operator' %}
+{% set report_target = '#operator-dashboard' %}
+{% set report_sync = '#station-filter:replace' %}
+{% set default_metric = 'occupancy' if stock else 'bikes' %}
+<div id="operator-dashboard" data-system-timezone="{{ system.timezone }}">
+    <div class="heading analytics-heading">
+        <h1>Обзор зоны</h1>
+        {% if zone_has_stations %}<span class="live-dot">Обновление в реальном времени</span>{% endif %}
+    </div>
+
+    {% if zone_has_stations %}
+    {% include "report_filters.html" %}
+    {% include "report_calendar.html" %}
+    {% include "operator_notice.html" %}
+
+    <div class="analytics-overview">
+        {% include "availability_chart.html" %}
+        {% include "report_stock.html" %}
+        {% include "operator_attention.html" %}
+    </div>
+
+    <details class="report-details" data-report-details {% if q or problems or page > 1 %}open{% endif %}>
+        <summary>{{ 'Карта, станции и события' if zone_has_stations else 'Станции и события' }}</summary>
+        <form id="station-filter" class="filters" action="/ui/operator" data-system="{{ system.id }}"
+              hx-get="/ui/operator" hx-target="#operator-board"
+              hx-trigger="submit, input changed delay:300ms from:input[name=q], change from:input[type=checkbox]"
+              hx-sync="this:replace" hx-push-url="true">
+            <input type="hidden" name="system_id" value="{{ system.id }}">
+            <input type="hidden" name="station_id" value="{{ station_id }}">
+            <input type="hidden" name="preset" value="{{ preset }}">
+            <input type="hidden" name="compare" value="{{ compare|string|lower }}">
+            {% if preset == 'custom' %}
+            <input type="hidden" name="start" value="{{ start }}">
+            <input type="hidden" name="end" value="{{ end }}">
+            {% endif %}
+            <label class="grow">Найти станцию
+                <input name="q" value="{{ q }}" placeholder="Название, адрес или ID" type="search">
+            </label>
+            <label class="check">
+                <input type="checkbox" name="problems" value="true" {% if problems %}checked{% endif %}>
+                Требуют внимания
+            </label>
+        </form>
+        <div id="operator-board" data-stream-system="{{ system.id }}" hx-get="/ui/operator" hx-include="#station-filter"
+             hx-trigger="refresh-board from:body" hx-sync="#station-filter:drop">
+            {% include "operator_board.html" %}
+        </div>
+    </details>
+    {% set chart_report = {'start':report.start,'end':report.end,'series':report.series,'resolution':report.resolution} %}
+    <script type="application/json" id="report-data">{{ {'report':chart_report,'previous':{'start':previous.start,'series':previous.series} if previous else none}|tojson }}</script>
+    {% else %}
+    {% include "operator_notice.html" %}
+    {% endif %}
+</div>

@@ -7,7 +7,9 @@ from starlette.testclient import TestClient
 from app.web.security import BrowserSecurityMiddleware
 
 
-@pytest.mark.parametrize("path", ["/login", "/register", "/ui/operator"])
+@pytest.mark.parametrize(
+    "path", ["/login", "/register", "/ui/operator", "/demo", "/demo/report.csv"]
+)
 def test_browser_headers_allow_map_referer_without_cross_origin_path(path):
     async def page(request):
         return PlainTextResponse("page")

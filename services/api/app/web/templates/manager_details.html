@@ -1,0 +1,80 @@
+<details class="report-details" data-report-details>
+    <summary>Подробная аналитика и качество данных</summary>
+    <p class="muted">Данные обработаны до {{ report.processed_until|clock(system.timezone) }}.
+        Суммарное время наблюдений по станциям — {{ (report.total.observed_seconds/3600)|number }} ч.
+        Без транспорта — {{ (report.total.empty_seconds/3600)|number if report.total.observed_seconds else '—' }} ч.
+        Без свободных мест — {{ (report.total.full_seconds/3600)|number if report.total.docks_observed_seconds else '—' }} ч.
+        {% if report.estimated %}Значения на границах периода оценены по доле наблюдаемого времени.{% endif %}</p>
+    <div class="workspace">
+        <section class="panel">
+            <h2>Профиль загрузки</h2>
+            <p class="muted">Доля занятых мест по местному часу и дню недели за последние 28 дней.</p>
+            <div class="chart" data-chart="report-data" data-kind="profile" data-timezone="{{ system.timezone }}"></div>
+        </section>
+        <section class="panel">
+            <h2>Прогноз загрузки</h2>
+            <p class="muted">Ожидаемая доля занятых мест в первые часы после конца периода.</p>
+            {% if not station_id %}<p>Выберите станцию для прогноза.</p>
+            {% elif not report.forecast or not report.forecast.points %}<p>Недостаточно данных. Нужны наблюдения как минимум за семь дней и три наблюдения на каждый прогнозируемый час.</p>
+            {% else %}
+                <div class="chart" data-chart="report-data" data-kind="forecast" data-timezone="{{ system.timezone }}"></div>
+                <p class="muted">Расчёт {{ report.forecast.anchor|clock(system.timezone) }}, история {{ report.forecast.history_days }} дней.</p>
+            {% endif %}
+        </section>
+    </div>
+
+    <section class="panel ranking-panel">
+        <h2 id="station-ranking-title">Рейтинг станций</h2>
+        <p class="muted">Оборот — нижняя оценка перемещений, включая аренду, возврат, перераспределение и обслуживание. Нажмите на заголовок столбца для сортировки.</p>
+        <div class="table-wrap station-ranking" role="region" aria-labelledby="station-ranking-title" tabindex="0">
+            <table data-sortable>
+                <thead><tr>
+                    {% for label, kind in [('Станция','text'),('Регион','text'),('Мест','number'),('Оборот / место','number'),('Среднее доступно','number'),('Пусто, ч','number'),('Полно, ч','number')] %}
+                    <th><button type="button" data-sort="{{ kind }}">{{ label }}</button></th>
+                    {% endfor %}
+                </tr></thead>
+                <tbody>
+                    {% for row in report.ranking %}
+                    <tr>
+                        <td><a href="{{ report_url }}?{{ dict(report_filters, station_id=row.station_id)|query }}">{{ station_labels.get(row.station_id, row.name) }}</a></td>
+                        <td>{{ row.region_id or 'Без региона' }}</td>
+                        <td data-value="{{ row.capacity if row.capacity is not none else '' }}">{{ row.capacity or '—' }}</td>
+                        <td data-value="{{ row.per_dock if row.per_dock is not none else '' }}">{{ row.per_dock|number }}</td>
+                        <td data-value="{{ row.bikes_mean if row.bikes_mean is not none else '' }}">{{ row.bikes_mean|number }}</td>
+                        <td data-value="{{ row.empty_seconds }}">{{ (row.empty_seconds/3600)|number }}</td>
+                        <td data-value="{{ row.full_seconds }}">{{ (row.full_seconds/3600)|number }}</td>
+                    </tr>
+                    {% else %}<tr><td colspan="7">Нет данных для рейтинга.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <div class="workspace">
+        <section class="panel">
+            <h2>Выбытия транспорта по часам</h2>
+            <p class="muted">Нижняя оценка по счётчикам станций за выбранный период.</p>
+            <div class="chart" data-chart="report-data" data-kind="demand" data-timezone="{{ system.timezone }}"></div>
+        </section>
+        <section class="panel">
+            <h2>Доля электрического транспорта</h2>
+            <p class="muted">Доля среди доступного транспорта за выбранный период, взвешенная по времени.</p>
+            <div class="chart" data-chart="report-data" data-kind="electric" data-timezone="{{ system.timezone }}"></div>
+        </section>
+    </div>
+
+    <section class="panel">
+        <h2>Парк и качество источника</h2>
+        <p>Станций в справочнике зоны — {{ catalog|length }}. Станций с наблюдениями в отчёте — {{ report.ranking|length }}.</p>
+        <div class="table-wrap"><table>
+            <thead><tr><th>Регион</th><th>Станций / мест</th></tr></thead>
+            <tbody>{% for region, summary in regions.items() %}
+                <tr><td>{{ region }}</td><td>{{ summary.count }} / {{ summary.capacity }}</td></tr>
+            {% endfor %}</tbody>
+        </table></div>
+        <p class="muted">Доля электрического транспорта по станциям на момент последней проверки.</p>
+        <ul>{% for row in report.insights if row.electric_share is defined %}
+            <li>{{ row.station_id }} · {{ (row.electric_share*100)|round(1) }} % · {{ row.as_of|clock(system.timezone) }}</li>
+        {% else %}<li>Состав парка пока неизвестен.</li>{% endfor %}</ul>
+    </section>
+</details>

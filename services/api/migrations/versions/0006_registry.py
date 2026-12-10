@@ -34,14 +34,20 @@ def upgrade():
         schema="app",
         postgresql_using="brin",
     )
-    op.add_column("system_setting", sa.Column("registry_status", sa.Text()), schema="app")
+    for column in ("registry_status", "country_code", "location"):
+        op.add_column("system_setting", sa.Column(column, sa.Text()), schema="app")
+    op.execute(
+        "update app.system_setting set country_code = 'US', location = 'New York' "
+        "where system_id = 'lyft_nyc'"
+    )
     op.execute("grant select on app.system_setting, app.ingest_run to app_admin")
     op.execute(
         "grant update (enabled, poll_interval_s, updated_at) on app.system_setting to app_admin"
     )
     op.execute(
-        "grant insert (system_id, discovery_url, registry_status), "
-        "update (discovery_url, registry_status, updated_at) on app.system_setting to app_admin"
+        "grant insert (system_id, discovery_url, registry_status, country_code, location), "
+        "update (discovery_url, registry_status, country_code, location, updated_at) "
+        "on app.system_setting to app_admin"
     )
 
 
@@ -52,8 +58,10 @@ def downgrade():
     )
     op.execute("revoke select on app.system_setting, app.ingest_run from app_admin")
     op.execute(
-        "revoke insert (system_id, discovery_url, registry_status), "
-        "update (discovery_url, registry_status, updated_at) on app.system_setting from app_admin"
+        "revoke insert (system_id, discovery_url, registry_status, country_code, location), "
+        "update (discovery_url, registry_status, country_code, location, updated_at) "
+        "on app.system_setting from app_admin"
     )
     op.drop_index("ix_ingest_run_started_brin", table_name="ingest_run", schema="app")
-    op.drop_column("system_setting", "registry_status", schema="app")
+    for column in ("location", "country_code", "registry_status"):
+        op.drop_column("system_setting", column, schema="app")

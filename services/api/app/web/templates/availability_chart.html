@@ -1,0 +1,53 @@
+<section class="panel availability-panel">
+            <div class="section-title">
+                <h2>Динамика доступности</h2>
+                <details class="chart-settings">
+                    <summary>Настроить график</summary>
+                    <div class="chart-settings-fields">
+                        <label>Показатель
+                            <select data-chart-setting="metric">
+                                <option value="occupancy" {% if default_metric == 'occupancy' %}selected{% endif %}>Занятость, %</option>
+                                <option value="bikes" {% if default_metric == 'bikes' %}selected{% endif %}>Транспорт</option>
+                                <option value="docks">Свободные места</option>
+                            </select>
+                        </label>
+                        <label>Вид графика
+                            <select data-chart-setting="style">
+                                <option value="line">Линия</option>
+                                <option value="bars">Столбцы</option>
+                            </select>
+                        </label>
+                        <label>Цвет данных
+                            <input type="color" data-chart-setting="color" value="#087f72">
+                        </label>
+                        <label>Цвет сравнения
+                            <input type="color" data-chart-setting="comparisonColor" value="#6f75a9">
+                        </label>
+                        <label>Толщина линии
+                            <select data-chart-setting="lineWidth" data-line-control>
+                                {% for width in range(1, 6) %}<option value="{{ width }}" {% if width == 2 %}selected{% endif %}>{{ width }} px</option>{% endfor %}
+                            </select>
+                        </label>
+                        <label>Тип линии
+                            <select data-chart-setting="lineType" data-line-control>
+                                <option value="solid">Сплошная</option>
+                                <option value="dashed">Штриховая</option>
+                                <option value="dotted">Точечная</option>
+                            </select>
+                        </label>
+                        <label class="check">
+                            <input type="checkbox" data-chart-setting="trend" aria-describedby="trend-description">
+                            Среднее и диапазон колебаний
+                        </label>
+                        <p id="trend-description" class="muted">Среднее за 20 точек и границы в два стандартных отклонения.</p>
+                    </div>
+                </details>
+            </div>
+            <p class="muted">{{ station_labels.get(station_id, report.station.name) if report.station else 'Средние значения на наблюдаемую станцию' }} · {{ periods[preset] if preset != 'custom' else 'Выбранный период' }}</p>
+            {% if previous %}
+            <p class="comparison-note">Период сравнения <strong>{{ previous.start|clock(system.timezone) }} — {{ previous.end|clock(system.timezone) }}</strong>.
+                {% if previous.series %}Пунктир показывает его значения в той же точке относительно начала периода.{% else %}За эти даты нет наблюдений.{% endif %}</p>
+            {% endif %}
+            <div class="chart" data-chart="report-data" data-kind="report" data-default-metric="{{ default_metric }}" data-timezone="{{ system.timezone }}"></div>
+            {% if not report.series and not operator_view %}<p class="muted">История накапливается по мере поступления данных. Выберите период, в котором есть наблюдения.</p>{% endif %}
+        </section>

@@ -9,6 +9,7 @@ from app.core.config.settings import Settings
 from app.models import System
 from app.models.auth import AuditLog, UserAccount, UserScope, Zone
 from app.repositories.accounts import AccountRepository
+from app.repositories.dashboard import DashboardRepository
 from app.schemas.auth import Register, TokenPair
 from app.services.access import Access
 from app.services.auth import issue_tokens, passwords
@@ -23,6 +24,16 @@ def systems(session: Session) -> list[dict]:
             select(System.id, System.name).order_by(System.name, System.id)
         ).mappings()
     ]
+
+
+def web_systems(session: Session) -> list[dict]:
+    Access("admin", None, None).apply(session)
+    repository = DashboardRepository(session=session)
+    monitoring_ids = repository.monitoring_system_ids()
+    return sorted(
+        (row for row in repository.web_systems() if row["id"] in monitoring_ids),
+        key=lambda row: row["name"],
+    )
 
 
 def register(session: Session, body: Register, settings: Settings) -> TokenPair:

@@ -1,0 +1,22 @@
+{% set advice = {
+    'Нет транспорта': 'Предложите станцию, где есть транспорт.',
+    'Нет свободных мест': 'Предложите место для возврата на другой станции.',
+    'Аренда недоступна': 'Уточните причину ограничения аренды.',
+    'Есть неисправные': 'Передайте информацию в службу поддержки.'
+} %}
+<section class="panel attention-panel" id="operator-attention" {% if live_fragment %}hx-swap-oob="true"{% endif %}>
+        <div class="section-title"><h2>Обратите внимание</h2>{% if attention_count %}<span>{{ attention_count }}</span>{% endif %}</div>
+        {% if live_attention %}
+        <ul class="attention-list">
+            {% for row in live_attention %}
+            <li>
+                <a href="/ui/operator/station?{{ {'system_id':system.id,'station_id':row.station_id}|query }}">{{ live_labels[row.station_id] }}</a>
+                <p><strong>{{ row.issue }}.</strong> {{ advice.get(row.issue, 'Уточните состояние, прежде чем рекомендовать станцию.') }}</p>
+            </li>
+            {% endfor %}
+        </ul>
+        {% if attention_count > live_attention|length %}<p><a href="#operator-stations" data-open-stations>Все станции в списке</a></p>{% endif %}
+        {% else %}
+        <p>{{ 'Среди найденных станций проблем нет.' if matched else 'По выбранным условиям станций нет.' }}</p>
+        {% endif %}
+    </section>

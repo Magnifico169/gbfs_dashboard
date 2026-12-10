@@ -1,0 +1,17 @@
+{% macro system_name(system) -%}
+    <span data-system-name="{{ system.name }}"
+          data-location="{{ system.location or '' }}"
+          data-country="{{ system.country_code or '' }}">{{ system.name }}{% if system.location or system.country_code %} · {{ [system.location, system.country_code]|select|join(', ') }}{% else %} · География не указана{% endif %}</span>
+{%- endmacro %}
+{% macro system_option(system, selected, show_id=false) -%}
+    <option value="{{ system.id }}" {% if system.id == selected %}selected{% endif %}
+            data-system-name="{{ system.name }}"
+            data-location="{{ system.location or '' }}"
+            data-country="{{ system.country_code or '' }}"
+            {% if show_id %}data-label-id="{{ system.id }}"{% endif %}>{{ system.name }}{% if system.location or system.country_code %} · {{ [system.location, system.country_code]|select|join(', ') }}{% else %} · География не указана{% endif %}{% if show_id %} · {{ system.id }}{% endif %}</option>
+{%- endmacro %}
+
+{% macro monitoring_options(systems, system, system_available) -%}
+    {% if not system_available %}<option selected disabled>{{ system.name }} · Данные недоступны</option>{% endif %}
+    {% for item in systems %}{{ system_option(item, system.id) }}{% endfor %}
+{%- endmacro %}

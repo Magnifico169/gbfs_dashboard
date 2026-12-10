@@ -84,8 +84,7 @@ add_data <- function(con, system_exists) {
   end <- format(anchor, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   start <- format(anchor - 30 * 86400, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   cat("Готово. Месячный отчёт по станции Метро:\n",
-      sprintf("/ui/manager?system_id=%s&station_id=metro&start=%s&end=%s&compare=true\n",
-              demo_id, start, end), sep = "")
+      sprintf("/demo?station_id=metro&start=%s&end=%s&compare=true\n", start, end), sep = "")
 }
 
 remove_data <- function(con) {

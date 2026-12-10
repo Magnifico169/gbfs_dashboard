@@ -20,7 +20,9 @@ REGISTRY_URL = "https://raw.githubusercontent.com/MobilityData/gbfs/master/syste
 log = logging.getLogger("gbfs_registry")
 
 
-def parse_registry(content: str, known_urls: dict[str, str] | None = None) -> list[dict[str, str]]:
+def parse_registry(
+    content: str, known_urls: dict[str, str] | None = None
+) -> list[dict[str, str | None]]:
     reader = csv.DictReader(io.StringIO(content.lstrip("\ufeff")), strict=True)
     required = {"System ID", "Auto-Discovery URL", "Authentication Type"}
     if not required.issubset(reader.fieldnames or []):
@@ -45,14 +47,17 @@ def parse_registry(content: str, known_urls: dict[str, str] | None = None) -> li
             status = "auth_required"
         elif not valid:
             status = "invalid_url"
-        groups[system_id][url] = (status, (row.get("URL") or "").strip() or url)
+        country = (row.get("Country Code") or "").strip().upper()
+        location = (row.get("Location") or "").strip()
+        home = (row.get("URL") or "").strip() or url
+        groups[system_id][url] = (status, home, country or None, location or None)
     if not groups:
         raise ValueError("Реестр пуст")
     entries = []
     used = set()
     for system_id, feeds in groups.items():
-        homes = [home for _, home in feeds.values()]
-        for url, (status, home) in feeds.items():
+        homes = [home for _, home, _, _ in feeds.values()]
+        for url, (status, home, country, location) in feeds.items():
             identity = home if homes.count(home) == 1 else url
             alias = f"{system_id}~{hashlib.sha256(identity.encode()).hexdigest()[:16]}"
             url_alias = f"{system_id}~{hashlib.sha256(url.encode()).hexdigest()[:16]}"
@@ -64,7 +69,15 @@ def parse_registry(content: str, known_urls: dict[str, str] | None = None) -> li
             if key in used or (key != system_id and key in groups):
                 raise ValueError(f"Конфликт ключей реестра: {key}")
             used.add(key)
-            entries.append({"system_id": key, "discovery_url": url, "registry_status": status})
+            entries.append(
+                {
+                    "system_id": key,
+                    "discovery_url": url,
+                    "registry_status": status,
+                    "country_code": country,
+                    "location": location,
+                }
+            )
     return entries
 
 
@@ -82,11 +95,15 @@ def sync_registry(session, content: str) -> int:
             set_={
                 "discovery_url": new.discovery_url,
                 "registry_status": new.registry_status,
+                "country_code": new.country_code,
+                "location": new.location,
                 "updated_at": func.now(),
             },
             where=or_(
                 SystemSetting.discovery_url.is_distinct_from(new.discovery_url),
                 SystemSetting.registry_status.is_distinct_from(new.registry_status),
+                SystemSetting.country_code.is_distinct_from(new.country_code),
+                SystemSetting.location.is_distinct_from(new.location),
             ),
         )
     )

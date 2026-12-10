@@ -1,0 +1,5 @@
+<div id="operator-notice" {% if live_fragment %}hx-swap-oob="true"{% endif %}>
+    {% if not zone_has_stations %}
+    <p class="notice warning">В зоне нет станций с координатами и обновлением состояния за последние 24 часа.</p>
+    {% endif %}
+</div>
