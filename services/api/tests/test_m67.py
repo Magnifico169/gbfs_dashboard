@@ -95,11 +95,18 @@ def test_admin_pages_and_changes(auth_env):
     result = client.post("/login", data={"username": "admin", "password": PASSWORD})
     assert result.url.path == "/ui/admin" and result.status_code == 200, result.text
     assert "Ошибка источника" in result.text
-    for path in ("systems", "quarantine", "storage", "users", "audit", "zones"):
+    for path in ("systems", "quarantine", "users", "audit"):
         page = client.get(f"/ui/admin/{path}")
         assert page.status_code == 200, page.text
     setting = {"system_id": "lyft_nyc", "poll_interval_s": "75"}
-    assert client.post("/ui/admin/systems", data=setting).status_code == 200
+    for removed in ("storage", "zones"):
+        assert client.get(f"/ui/admin/{removed}").status_code == 404
+    assert client.get("/ui/admin/systems/info", params={"system_id": "lyft_nyc"}).status_code == 200
+    assert client.post("/ui/admin/systems", data={**setting, "enabled": "true"}).status_code == 200
+    assert (
+        client.post("/ui/admin/systems", data={**setting, "poll_interval_s": "99"}).status_code
+        == 200
+    )
     with database.transaction() as session:
         sync_registry(session=session, content=catalog([("lyft_nyc", "https://new.example", "")]))
         row = session.get(SystemSetting, "lyft_nyc")
@@ -118,8 +125,6 @@ def test_admin_pages_and_changes(auth_env):
         client.post(f"/ui/admin/users/{users['admin']}", data={"role": "operator"}).status_code
         == 409
     )
-    zone = {"system_id": SYSTEM, "name": "Север", "region_ids": ["r1"]}
-    assert client.post("/ui/admin/zones", data=zone).status_code == 200
     zone_id = next(
         z["id"]
         for z in client.get(
@@ -127,25 +132,56 @@ def test_admin_pages_and_changes(auth_env):
             params={"system_id": SYSTEM},
             headers=admin_headers(client=client),
         ).json()
-        if z["name"] == "Север"
+        if z["name"] == "north"
     )
     assert (
         client.post(f"{path}/scopes", data={"system_id": SYSTEM, "zone_id": zone_id}).status_code
         == 200
     )
-    assert client.post(f"/ui/admin/zones/{zone_id}/remove").status_code == 409
     assert client.post(f"{path}/scopes/remove", data={"system_id": SYSTEM}).status_code == 200
-    assert client.post(f"/ui/admin/zones/{zone_id}/remove").status_code == 200
     log = client.get("/ui/admin/audit").text
-    assert all(
-        action in log for action in ("zone.delete", "scope.put", "user.update", "system.update")
-    )
+    assert all(action in log for action in ("scope.put", "user.update", "system.update"))
     assert (
         client.post(
             "/ui/admin/systems", data=setting, headers={"Origin": "https://outside.example"}
         ).status_code
         == 403
     )
+
+
+def test_admin_journal_page_selection_preserves_filtered_rows(auth_env, monkeypatch):
+    client, database, _, _, now = auth_env
+    monkeypatch.setattr("app.web.admin.PAGE", 2)
+    with database.transaction() as session:
+        ingest = IngestRepository(session=session)
+        for n in range(5):
+            ingest.log_run(
+                system_id=SYSTEM, feed=f"run-{n}", status=IngestStatus.ERROR, started_at=now
+            )
+        ingest.log_run(system_id="other", feed="foreign", status=IngestStatus.ERROR, started_at=now)
+        ingest.log_run(system_id=SYSTEM, feed="success", status=IngestStatus.OK, started_at=now)
+
+    client.post("/login", data={"username": "admin", "password": PASSWORD})
+    filters = {"system_id": SYSTEM, "errors": "true"}
+    first = client.get("/ui/admin", params=filters)
+    assert first.context["page_count"] == 3
+    assert [row.feed for row in first.context["rows"]] == ["run-4", "run-3"]
+    with database.transaction() as session:
+        IngestRepository(session=session).log_run(
+            system_id=SYSTEM, feed="newer", status=IngestStatus.ERROR, started_at=now
+        )
+    filters["before"] = first.context["page_before"]
+    for number, expected in ((3, ["run-0"]), (2, ["run-2", "run-1"]), (1, ["run-4", "run-3"])):
+        response = client.get(
+            "/ui/admin",
+            params={**filters, "page": number},
+            headers={"HX-Request": "true", "HX-Target": "admin-list"},
+        )
+        assert response.status_code == 200
+        assert 'id="admin-list"' in response.text and "<html" not in response.text
+        assert "Сводка приёма" not in response.text
+        assert response.context["page_number"] == number
+        assert [row.feed for row in response.context["rows"]] == expected
 
 
 def admin_headers(client):

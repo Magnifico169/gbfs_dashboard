@@ -6,22 +6,23 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.auth import require_admin
 from app.api.deps import get_session
-from app.models import IngestRun, Region, RollupCursor, StationQuarantine, System, SystemSetting
+from app.models import IngestRun, StationQuarantine, System, SystemSetting
 from app.models.auth import AuditLog, UserAccount, UserScope, Zone
 from app.repositories.accounts import AccountRepository, audit
 from app.repositories.dashboard import DashboardRepository
-from app.schemas.auth import RoleName, UserCreate, Username, UserUpdate, ZoneCreate
+from app.schemas.auth import RoleName, UserCreate, Username, UserUpdate
 from app.services.auth import Principal
 from app.web.routes import User, templates
 
 router = APIRouter(prefix="/ui/admin", include_in_schema=False)
 PAGE = 50
 Cursor = Annotated[int | None, Query(gt=0)]
+PageNumber = Annotated[int, Query(alias="page", ge=1)]
 PositiveId = Annotated[int, Form(gt=0)]
 SystemId = Annotated[str, Form(min_length=1, max_length=200)]
 
@@ -43,10 +44,20 @@ def accounts(
 AdminAccounts = Annotated[AccountRepository, Depends(accounts)]
 
 
+def list_fragment(request):
+    return (
+        request.headers.get("HX-Target") == "admin-list"
+        and request.headers.get("HX-Request") == "true"
+        and not request.headers.get("HX-History-Restore-Request")
+    )
+
+
 def page(request, section, **values):
     return templates.TemplateResponse(
         request=request,
-        name="admin.html",
+        name="admin_list.html"
+        if "page_count" in values and list_fragment(request=request)
+        else "admin.html",
         context={
             "user": request.state.admin,
             "section": section,
@@ -55,11 +66,31 @@ def page(request, section, **values):
     )
 
 
-def recent(session, query, model, before):
+def recent(session, query, model, before, page_number):
     if before is not None:
         query = query.where(model.id < before)
-    rows = list(session.scalars(query.order_by(model.id.desc()).limit(PAGE + 1)))
-    return {"rows": rows[:PAGE], "next_id": rows[PAGE - 1].id if len(rows) > PAGE else None}
+    total, newest = session.execute(
+        query.with_only_columns(func.count(model.id), func.max(model.id))
+    ).one()
+    page_count = max(1, (total + PAGE - 1) // PAGE)
+    current = min(page_number, page_count)
+    # Keep page boundaries stable when new journal entries arrive.
+    rows = (
+        session.scalars(
+            query.where(model.id <= newest)
+            .order_by(model.id.desc())
+            .offset((current - 1) * PAGE)
+            .limit(PAGE)
+        ).all()
+        if newest is not None
+        else []
+    )
+    return {
+        "rows": rows,
+        "page_number": current,
+        "page_count": page_count,
+        "page_before": before or (newest + 1 if newest is not None else None),
+    }
 
 
 @router.get("")
@@ -69,9 +100,20 @@ def ingest(
     system_id: str = "",
     errors: bool = False,
     before: Cursor = None,
+    page_number: PageNumber = 1,
 ):
-    window = datetime.now(UTC) - timedelta(days=1)
     runs = select(IngestRun)
+    if system_id:
+        runs = runs.where(IngestRun.system_id == system_id)
+    if errors:
+        runs = runs.where(IngestRun.status == "error")
+    journal = recent(
+        session=repo.session, query=runs, model=IngestRun, before=before, page_number=page_number
+    )
+    if list_fragment(request=request):
+        return page(request=request, section="ingest", **journal)
+
+    window = datetime.now(UTC) - timedelta(days=1)
     summary = (
         select(
             IngestRun.feed,
@@ -95,10 +137,7 @@ def ingest(
             .order_by(IngestRun.started_at.desc())
             .limit(1)
         )
-        runs = runs.where(IngestRun.system_id == system_id)
         summary = summary.where(IngestRun.system_id == system_id)
-    if errors:
-        runs = runs.where(IngestRun.status == "error")
     return page(
         request=request,
         section="ingest",
@@ -107,12 +146,18 @@ def ingest(
         last_snapshot=last_snapshot,
         summary=repo.session.execute(summary).all(),
         now=datetime.now(UTC),
-        **recent(session=repo.session, query=runs, model=IngestRun, before=before),
+        **journal,
     )
 
 
 @router.get("/quarantine")
-def quarantine(request: Request, repo: AdminAccounts, system_id: str = "", before: Cursor = None):
+def quarantine(
+    request: Request,
+    repo: AdminAccounts,
+    system_id: str = "",
+    before: Cursor = None,
+    page_number: PageNumber = 1,
+):
     query = select(StationQuarantine)
     if system_id:
         query = query.where(StationQuarantine.system_id == system_id)
@@ -120,7 +165,13 @@ def quarantine(request: Request, repo: AdminAccounts, system_id: str = "", befor
         request=request,
         section="quarantine",
         system_id=system_id,
-        **recent(session=repo.session, query=query, model=StationQuarantine, before=before),
+        **recent(
+            session=repo.session,
+            query=query,
+            model=StationQuarantine,
+            before=before,
+            page_number=page_number,
+        ),
     )
 
 
@@ -160,55 +211,46 @@ def configure_system(
     setting = repo.session.get(SystemSetting, system_id)
     if setting is None:
         raise HTTPException(404, "system_not_found")
-    interval = None
-    if poll_interval_s:
-        try:
-            interval = int(poll_interval_s)
-        except ValueError:
-            raise HTTPException(422, "Интервал должен быть целым числом секунд") from None
-        if not 1 <= interval <= 2147483647:
-            raise HTTPException(422, "Интервал вне допустимого диапазона")
     setting.enabled = enabled
-    setting.poll_interval_s = interval
+    if enabled:
+        interval = None
+        if poll_interval_s:
+            try:
+                interval = int(poll_interval_s)
+            except ValueError:
+                raise HTTPException(422, "Интервал должен быть целым числом секунд") from None
+            if not 1 <= interval <= 2147483647:
+                raise HTTPException(422, "Интервал вне допустимого диапазона")
+        setting.poll_interval_s = interval
     audit(session=repo.session, actor=repo.actor, action="system.update", target=system_id)
     return RedirectResponse(url="/ui/admin/systems?" + urlencode({"q": system_id}), status_code=303)
 
 
-@router.get("/storage")
-def storage(request: Request, repo: AdminAccounts, system_id: str = ""):
-    session = repo.session
-    partitions = session.execute(
-        text("""
-        select relid::text as name, pg_size_pretty(pg_total_relation_size(relid)) as size
-        from pg_partition_tree('core.station_status') where isleaf order by relid::text
-    """)
-    ).all()
-    size = session.scalar(text("select pg_size_pretty(pg_database_size(current_database()))"))
-    query = select(System.id, RollupCursor.processed_until).outerjoin(
-        RollupCursor, System.id == RollupCursor.system_id
-    )
-    if system_id:
-        query = query.where(System.id == system_id)
-    cursors = session.execute(
-        query.order_by(RollupCursor.processed_until.asc().nulls_first(), System.id).limit(PAGE)
-    ).all()
+@router.get("/systems/info")
+def system_info(request: Request, repo: AdminAccounts, system_id: str):
+    setting = repo.session.get(SystemSetting, system_id)
+    system = repo.session.get(System, system_id)
+    if setting is None and system is None:
+        raise HTTPException(404, "system_not_found")
     return page(
-        request=request,
-        section="storage",
-        size=size,
-        partitions=partitions,
-        cursors=cursors,
-        system_id=system_id,
-        now=datetime.now(UTC),
+        request=request, section="system", system_id=system_id, setting=setting, record=system
     )
 
 
 @router.get("/users")
-def users(request: Request, repo: AdminAccounts, before: Cursor = None):
+def users(
+    request: Request, repo: AdminAccounts, before: Cursor = None, page_number: PageNumber = 1
+):
     return page(
         request=request,
         section="users",
-        **recent(session=repo.session, query=select(UserAccount), model=UserAccount, before=before),
+        **recent(
+            session=repo.session,
+            query=select(UserAccount),
+            model=UserAccount,
+            before=before,
+            page_number=page_number,
+        ),
     )
 
 
@@ -281,50 +323,18 @@ def zone_options(repo, system_id):
     return {"systems": systems, "system_id": selected, "zones": options}
 
 
-@router.get("/zones")
-def zones(request: Request, repo: AdminAccounts, system_id: str = ""):
-    options = zone_options(repo=repo, system_id=system_id)
-    regions = repo.session.scalars(
-        select(Region).where(Region.system_id == options["system_id"]).order_by(Region.name)
-    ).all()
-    return page(request=request, section="zones", regions=regions, **options)
-
-
-@router.post("/zones")
-def save_zone(
-    repo: AdminAccounts,
-    system_id: SystemId,
-    name: Annotated[str, Form(min_length=1, max_length=200)],
-    zone_id: Annotated[int | None, Form(gt=0)] = None,
-    region_ids: Annotated[list[str] | None, Form(max_length=500)] = None,
-    all_regions: Annotated[bool, Form()] = False,
-):
-    body = ZoneCreate(
-        system_id=system_id, name=name, region_ids=None if all_regions else region_ids or []
-    )
-    if zone_id is None:
-        repo.create_zone(body=body)
-    else:
-        repo.update_zone(zone_id=zone_id, body=body)
-    return RedirectResponse(
-        url="/ui/admin/zones?" + urlencode({"system_id": system_id}), status_code=303
-    )
-
-
-@router.post("/zones/{zone_id}/remove")
-def remove_zone(repo: AdminAccounts, zone_id: int):
-    zone = repo.session.get(Zone, zone_id)
-    if zone is None:
-        raise HTTPException(404, "zone_not_found")
-    url = "/ui/admin/zones?" + urlencode({"system_id": zone.system_id})
-    repo.delete_zone(zone_id=zone_id)
-    return RedirectResponse(url=url, status_code=303)
-
-
 @router.get("/audit")
-def audit_log(request: Request, repo: AdminAccounts, before: Cursor = None):
+def audit_log(
+    request: Request, repo: AdminAccounts, before: Cursor = None, page_number: PageNumber = 1
+):
     return page(
         request=request,
         section="audit",
-        **recent(session=repo.session, query=select(AuditLog), model=AuditLog, before=before),
+        **recent(
+            session=repo.session,
+            query=select(AuditLog),
+            model=AuditLog,
+            before=before,
+            page_number=page_number,
+        ),
     )

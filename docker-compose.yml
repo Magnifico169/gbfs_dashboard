@@ -71,6 +71,12 @@ services:
       STALE_AFTER_S: ${STALE_AFTER_S:-300}
     restart: unless-stopped
 
+  demo-live:
+    extends: analytics
+    command: ["Rscript", "report-data.R", "live"]
+    volumes:
+      - ./scripts/report-data.R:/app/report-data.R:ro
+
   api:
     <<: *app
     ulimits:

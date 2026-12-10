@@ -1,6 +1,7 @@
 /* Общая математика графиков: неизвестное не превращается в ноль. */
 (function (root) {
   function average(row, field = "bikes") {
+    if (field === "bikes_total" || field === "docks_total") return row[field] ?? null;
     if (field === "occupancy") {
       const covered = row.observed_seconds;
       const difference = Math.abs(covered - row.docks_observed_seconds);
@@ -17,26 +18,35 @@
     const mean = [],
       lower = [],
       upper = [];
-    for (let i = 0; i < values.length; i++) {
-      const sample = values.slice(Math.max(0, i + 1 - window), i + 1);
-      if (
-        sample.length < window ||
-        sample.some((v) => v === null || !Number.isFinite(v))
-      ) {
+    const sample = [];
+    for (const value of values) {
+      if (!Number.isFinite(value)) {
+        sample.length = 0;
         mean.push(null);
         lower.push(null);
         upper.push(null);
         continue;
       }
-      const center = sample.reduce((a, b) => a + b, 0) / window;
+      sample.push(value);
+      if (sample.length > window) sample.shift();
+      const center = sample.reduce((a, b) => a + b, 0) / sample.length;
       const sd = Math.sqrt(
-        sample.reduce((a, b) => a + (b - center) ** 2, 0) / window,
+        sample.reduce((a, b) => a + (b - center) ** 2, 0) / sample.length,
       );
       mean.push(center);
       lower.push(center - 2 * sd);
       upper.push(center + 2 * sd);
     }
     return { mean, lower, upper };
+  }
+  function ema(values, window = 20) {
+    const alpha = 2 / (window + 1);
+    let previous = null;
+    return values.map(value => {
+      if (!Number.isFinite(value)) previous = null;
+      else previous = previous === null ? value : previous + alpha * (value - previous);
+      return previous;
+    });
   }
   function points(rows, field = "bikes") {
     const time = [],
@@ -69,7 +79,7 @@
         : null;
     });
   }
-  const api = { average, bollinger, points, alignPrevious };
+  const api = { average, bollinger, ema, points, alignPrevious };
   if (typeof module !== "undefined") module.exports = api;
   else root.chartMath = api;
 })(globalThis);

@@ -1,0 +1,2 @@
+{% set roles = {"operator": "Оператор", "manager": "Менеджер", "admin": "Администратор"} %}
+{% macro time(value) %}{{ value.isoformat()|clock if value else '—' }}{% endmacro %}

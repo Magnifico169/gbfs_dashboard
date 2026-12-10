@@ -13,13 +13,14 @@
         <script defer src="/static/vendor/leaflet.js"></script>
         <script defer src="/static/vendor/uPlot.iife.min.js"></script>
         <script defer src="/static/chart-math.js?v={{ asset_version }}"></script>
+        <script defer src="/static/search.js?v={{ asset_version }}"></script>
         <script defer src="/static/app.js?v={{ asset_version }}"></script>
     </head>
-    <body hx-history="false">
+    <body hx-history="false" data-preference-owner="{{ user.sub if user else 'demo' }}">
         <a class="skip" href="#main">К содержимому</a>
         <header class="topbar">
-            <a class="brand" href="/">GB<span>FS</span> <small>МОБИЛЬНОСТЬ ГОРОДА</small></a>
-        {% if user %}<nav aria-label="Разделы">{% if user.role != "manager" %}<a href="/ui/operator">Оператор</a>{% endif %}{% if user.role != "operator" %}<a href="/ui/manager">Аналитика</a>{% endif %}{% if user.role == 'admin' %}<a href="/ui/admin">Администрирование</a>{% endif %}</nav><form action="/ui/logout" method="post"><span class="role">{{ {'operator':'Оператор','manager':'Менеджер','admin':'Администратор'}[user.role] }}</span> <button class="quiet" type="submit">Выйти</button></form>{% endif %}</header>
+            <a class="brand" href="{{ role_home[user.role] if user else '/' }}">GB<span>FS</span> <small>МОБИЛЬНОСТЬ ГОРОДА</small></a>
+        {% if user %}<nav aria-label="Разделы">{% if user.role != "manager" %}<a href="/ui/operator">Оператор</a>{% endif %}{% if user.role != "operator" %}<a href="/ui/manager">Аналитика</a>{% endif %}{% if user.role == 'admin' %}<a href="/ui/admin">Администрирование</a>{% endif %}<a href="/ui/wiki">Справка</a></nav><form action="/ui/logout" method="post"><span class="role">{{ {'operator':'Оператор','manager':'Менеджер','admin':'Администратор'}[user.role] }}</span> <button class="quiet" type="submit">Выйти</button></form>{% else %}<nav aria-label="Разделы"><a href="/wiki">Справка</a></nav>{% endif %}</header>
         <div id="connection" role="status" hidden></div>
         <div id="request-error" role="alert" hidden></div>
         <main id="main">

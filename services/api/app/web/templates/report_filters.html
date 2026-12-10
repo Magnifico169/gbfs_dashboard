@@ -1,6 +1,9 @@
 {% from "system_label.html" import monitoring_options, system_name %}
 <form id="report-filter" class="filters report-filters" method="get" action="{{ report_url }}"
+          {% if priority_stations %}data-station-catalog="{{ station_catalog_version|default('') }}" data-priority-stations="{{ priority_stations|tojson|forceescape }}"{% endif %}
           hx-get="{{ report_url }}" hx-target="{{ report_target|default('#analytics') }}" hx-swap="outerHTML settle:0ms"
+          data-selection="{{ dict(report_filters, station_id=station_id)|tojson|forceescape }}"
+          data-calendar-days="{{ request.query_params.get('days', '') }}"
           hx-trigger="submit, refresh-report" hx-sync="{{ report_sync|default('this:replace') }}" hx-push-url="true"
           {% if not public_demo %}data-system="{{ system.id }}"{% endif %} data-effective-start="{{ start }}" data-effective-end="{{ end }}">
         {% if can_select_system %}
@@ -14,14 +17,16 @@
             {% if not public_demo %}<input type="hidden" name="system_id" value="{{ system.id }}">{% endif %}
         </div>
         {% endif %}
+        {% if not operator_view %}
         <label>Станция
             <select name="station_id">
-                <option value="">Вся зона</option>
+                <option value="">Все станции</option>
                 {% for row in catalog %}
-                    <option value="{{ row.station_id }}" {% if row.station_id == station_id %}selected{% endif %}>{{ station_labels[row.station_id] }}</option>
+                    <option value="{{ row.station_id }}" data-address="{{ row.address or '' }}" {% if row.station_id == station_id %}selected{% endif %}>{{ station_labels[row.station_id] }}</option>
                 {% endfor %}
             </select>
         </label>
+        {% endif %}
         <label>Период
             <select name="preset">
                 {% for key, label in periods.items() %}<option value="{{ key }}" {% if key == preset %}selected{% endif %}>{{ label }}</option>{% endfor %}
@@ -30,7 +35,7 @@
         <div class="report-dates">
             {% for field, label, value in [('start', 'Начало', start), ('end', 'Конец', end)] %}
             <label for="report-{{ field }}">{{ label }}
-                <input id="report-{{ field }}" name="{{ field }}" type="datetime-local" step="any"
+                <input id="report-{{ field }}" name="{{ field }}" type="datetime-local" step="1"
                        value="{{ value|local_input(system.timezone) }}" required {% if preset != 'custom' %}disabled{% endif %}>
             </label>
             {% endfor %}
@@ -45,6 +50,19 @@
                 <input type="checkbox" name="compare" value="true" {% if compare %}checked{% endif %}>
                 Сравнить с периодом той же длительности перед выбранным
             </label>
-            <span class="muted">{{ system.timezone }}</span>
         </div>
     </form>
+<template id="chart-period-controls">
+    <form class="chart-period" aria-label="Период графика">
+        <label>Период <select name="chartPeriod">
+            <option value="">Как в отчёте</option>
+            {% for key, label in periods.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+        </select></label>
+        <span data-chart-dates hidden>
+            <label>С <input type="date" name="firstDay" required></label>
+            <label>По <input type="date" name="lastDay" required></label>
+            <button type="submit" class="quiet">Применить</button>
+        </span>
+        <span role="status" data-chart-status></span>
+    </form>
+</template>

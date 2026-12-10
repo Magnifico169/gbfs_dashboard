@@ -69,7 +69,9 @@ class ReadService:
         with database.session() as session:
             access.apply(session)
             repository = (
-                ReportRepository(session) if method == "report" else DashboardRepository(session)
+                ReportRepository(session)
+                if method in ("report", "last_load", "station_buckets", "station_insights")
+                else DashboardRepository(session)
             )
             return getattr(repository, method)(*args)
 

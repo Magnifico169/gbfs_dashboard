@@ -1,14 +1,14 @@
 {% extends "base.html" %}
+{% from "help.html" import tip %}
 {% from "system_label.html" import system_option %}
 {% block title %}Регистрация · GBFS{% endblock %}
 {% block content %}
 <div class="login">
     <div>
         <p class="eyebrow">ОБЩЕСТВЕННЫЙ ТРАНСПОРТ</p>
-        <h1>Создайте аккаунт</h1>
+        <div class="help-heading"><h1>Создайте аккаунт</h1> {{ tip('registration-help', 'После регистрации вы получите роль оператора и доступ ко всем станциям выбранной системы. Администратор сможет изменить вашу роль и доступ к станциям.') }}</div>
         <p class="intro">Начните работать со станциями вашей системы.</p>
-        <p>После регистрации вы получите роль оператора и доступ к зоне «Вся система».
-           Администратор сможет изменить вашу роль и зону.</p>
+
         <p>Уже есть аккаунт? <a href="/login">Войти</a></p>
     </div>
     <form class="panel" action="/register" method="post">
@@ -21,15 +21,15 @@
             <div class="notice warning" role="status">Пока нет доступных систем.
                 Регистрация станет доступна после загрузки справочников.</div>
         {% endif %}
-        <label for="register-username">Логин</label>
+        <label for="register-username">Логин</label> {{ tip('register-username-help', 'Латинские буквы, цифры и символы _, ., @, -.') }}
         <input id="register-username" name="username" autocomplete="username"
                value="{{ values.username or '' }}" required maxlength="100"
                pattern="[a-zA-Z0-9_.@\-]+" autofocus>
-        <p class="muted">Латинские буквы, цифры и символы _, ., @, -.</p>
-        <label for="register-password">Пароль</label>
+
+        <label for="register-password">Пароль</label> {{ tip('register-password-help', 'Не менее 12 символов.') }}
         <input id="register-password" name="password" type="password" autocomplete="new-password"
                required minlength="12" maxlength="1024">
-        <p class="muted">Не менее 12 символов.</p>
+
         <label for="register-confirm">Повторите пароль</label>
         <input id="register-confirm" name="password_confirm" type="password"
                autocomplete="new-password" required minlength="12" maxlength="1024">

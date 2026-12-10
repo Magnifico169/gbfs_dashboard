@@ -1,1 +1,27 @@
-<p class="muted">Перемещения — нижняя оценка по счётчикам, включая обслуживание; это не число подтверждённых поездок.</p><ul class="event-list">{% set rows = events['items'] if events is mapping else events %}{% for event in rows %}<li><time>{{ event.occurred_at|clock(system.timezone) }}</time> <a href="/ui/operator/station?{{ {'system_id':system.id,'station_id':event.station_id}|query }}">{{ event.station_id }}</a> · {{ event.event_type }} · {{ event.details or '' }}</li>{% else %}<li>Событий пока нет.</li>{% endfor %}</ul>
+{% set labels = {
+    'bikes_removed': 'Забрали',
+    'bikes_added': 'Вернули',
+    'uninstalled': 'Станция снята с эксплуатации',
+    'installed': 'Станция введена в эксплуатацию',
+    'renting_stopped': 'Аренда приостановлена',
+    'renting_resumed': 'Аренда возобновлена',
+    'returning_stopped': 'Возврат приостановлен',
+    'returning_resumed': 'Возврат возобновлён',
+    'empty': 'Транспорт закончился',
+    'not_empty': 'Транспорт снова доступен',
+    'full': 'Свободные места закончились',
+    'not_full': 'Появились места для возврата'
+} %}
+<ul class="event-list" data-list-window="События на станциях">
+    {% set rows = events['items'] if events is mapping else events %}
+    {% for event in rows %}
+    <li>
+        <time>{{ event.occurred_at|clock(system.timezone) }}</time>
+        <a data-chart-station="{{ event.station_id }}" href="/ui/operator?{{ dict(board_filters, station_id=event.station_id, q=q, problems=problems|string|lower)|query }}#operator-chart">{{ live_labels.get(event.station_id, event.station_id) }}</a> ·
+        {{ labels.get(event.event_type, 'Изменение состояния станции') -}}
+        {% if event.event_type in ('bikes_added', 'bikes_removed') and event.details and event.details.get('count') is not none %} {{ event.details['count'] }} шт.{% endif %}
+    </li>
+    {% else %}
+    <li>Событий пока нет.</li>
+    {% endfor %}
+</ul>

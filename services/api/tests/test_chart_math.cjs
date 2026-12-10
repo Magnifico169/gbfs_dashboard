@@ -13,11 +13,24 @@ test("weighted means distinguish unknown coverage from zero", () => {
     6,
   );
 });
-test("Bollinger resets across missing observations", () => {
-  const result = bollinger([1, 1, 1, null, 2, 2, 2], 3);
-  assert.deepEqual(result.mean, [null, null, 1, null, null, null, 2]);
-  assert.equal(result.upper[2], 1);
+test("Bollinger starts at the first observation and restarts after gaps", () => {
+  const values = [4, 6, 8, 10, null, 0, 4];
+  const { mean, lower, upper } = bollinger(values, 3);
+  assert.deepEqual(mean, [4, 5, 6, 8, null, 0, 2]);
+  assert.equal(lower[0], 4);
+  assert.equal(upper[0], 4);
+  assert.equal(lower[1], 3);
+  assert.equal(upper[1], 7);
+  assert.equal(lower[4], null);
+  assert.equal(upper[5], 0);
 });
+
+test("EMA uses a 20-point span by default and restarts at the first measured value", () => {
+  const { ema } = require("../app/web/static/chart-math.js");
+  assert.deepEqual(ema([0, 21, null, 10]), [0, 2, null, 10]);
+  assert.deepEqual(ema([4, 8, 10], 3), [4, 6, 8]);
+});
+
 test("unobserved time creates a graph gap", () => {
   const result = points([
     {

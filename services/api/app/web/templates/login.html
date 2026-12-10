@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% block title %}Вход · GBFS{% endblock %}{% block content %}
+{% from "help.html" import tip %}
 <div class="login">
     <div>
         <p class="eyebrow">ОБЩЕСТВЕННЫЙ ТРАНСПОРТ</p>
@@ -24,4 +25,4 @@
                                                                                                                                        required
                                                                                                                                        maxlength="1024"></label><label>Идентификатор системы<input name="system_id"
                                                                                                                                                                                                    maxlength="200"
-                                                                                                                                                                                                   placeholder="Например, lyft_nyc"></label><p class="muted">Укажите систему, в которой вам назначена зона. Администратор может оставить поле пустым.</p><button type="submit">Войти →</button><p>Нет аккаунта? <a href="/register">Зарегистрироваться</a></p></form></div>{% endblock %}
+                                                                                                                                                                                                   placeholder="Например, lyft_nyc"></label>{{ tip('login-system-help', 'Укажите систему, к станциям которой у вас есть доступ. Администратор может оставить поле пустым.') }}<button type="submit">Войти →</button><p>Нет аккаунта? <a href="/register">Зарегистрироваться</a></p></form></div>{% endblock %}

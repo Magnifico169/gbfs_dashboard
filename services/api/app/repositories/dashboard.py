@@ -1,6 +1,7 @@
 """Запросы чтения; ORM-объекты не выходят за время жизни сессии."""
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
@@ -139,7 +140,7 @@ class DashboardRepository:
             "next_after": rows[limit - 1].station_id if len(rows) > limit else None,
         }
 
-    def snapshot(self, system_id: str, stale_after_s: int) -> dict:
+    def snapshot(self, system_id: str, stale_after_s: int, station_ids=None) -> dict:
         system = self.session.get(System, system_id)
         if system is None:
             raise LookupError("system_not_found")
@@ -154,8 +155,28 @@ class DashboardRepository:
             .correlate(Station)
             .scalar_subquery()
         )
+        # Дельта выбытия записывается только между двумя достоверными замерами.
+        removed_from_full = (
+            select(StationEvent.id)
+            .where(
+                StationEvent.system_id == Station.system_id,
+                StationEvent.station_id == Station.station_id,
+                StationEvent.occurred_at == StationCurrent.fetched_at,
+                StationEvent.event_type == "bikes_removed",
+                StationEvent.details["count"].as_integer()
+                == Station.capacity - StationCurrent.bikes_available,
+            )
+            .correlate(Station, StationCurrent)
+            .exists()
+        )
+        drop = and_(
+            Station.capacity > 0,
+            StationCurrent.bikes_available < Station.capacity * Decimal("0.15"),
+            StationCurrent.checked_at == StationCurrent.fetched_at,
+            removed_from_full,
+        )
         query = (
-            select(Station, StationCurrent, rejected_at)
+            select(Station, StationCurrent, rejected_at, drop)
             .outerjoin(
                 StationCurrent,
                 and_(
@@ -166,9 +187,11 @@ class DashboardRepository:
             .where(Station.system_id == system_id, Station.valid_to.is_(None))
             .order_by(Station.station_id)
         )
+        if station_ids is not None:
+            query = query.where(Station.station_id.in_(station_ids))
         now = datetime.now(UTC)
         stations = []
-        for station, current, rejected in self.session.execute(query):
+        for station, current, rejected, dropped in self.session.execute(query):
             data = serialize(station)
             data["status"] = serialize(current) if current else None
             data["age_seconds"] = (
@@ -184,6 +207,7 @@ class DashboardRepository:
                 data["quality"] = "stale"
             else:
                 data["quality"] = "fresh"
+            data["capacity_drop"] = bool(dropped) and data["quality"] == "fresh"
             stations.append(data)
         return {
             "system_id": system_id,

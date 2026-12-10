@@ -1,0 +1,79 @@
+{% from "admin_format.html" import roles, time %}
+{% set statuses = {"ok": "Успех", "not_modified": "Без изменений", "error": "Ошибка"} %}
+<div id="admin-list">
+{% if section == "ingest" %}
+<div class="table-wrap" data-list-window="Журнал запусков">
+    <table>
+        <thead>
+            <tr>
+                <th>Начало, UTC</th>
+                <th>Система / фид</th>
+                <th>Результат</th>
+                <th>HTTP</th>
+                <th>Получено / записано / карантин</th>
+                <th>Ошибка</th>
+            </tr>
+        </thead>
+        <tbody>{% for r in rows %}<tr><td>{{ time(r.started_at) }}</td><td>{{ r.system_id }} / {{ r.feed }}</td><td>{{ statuses[r.status] }}</td><td>{{ r.http_status or '—' }}</td><td>{{ r.rows_in }} / {{ r.rows_written }} / {{ r.rows_quarantined }}</td><td>{{ r.error or '—' }}</td></tr>{% else %}<tr><td colspan="6">Запусков по выбранным условиям нет.</td></tr>{% endfor %}</tbody></table></div>
+{% elif section == "quarantine" %}
+<div class="table-wrap" data-list-window="Карантин станций">
+        <table>
+            <thead>
+                <tr>
+                    <th>Приём, UTC</th>
+                    <th>Система</th>
+                    <th>Станция</th>
+                    <th>Причина</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for r in rows %}<tr><td>{{ time(r.fetched_at) }}</td><td>{{ r.system_id }}</td><td>{{ r.station_id }}</td><td>{{ r.reason }}</td></tr>{% else %}<tr><td colspan="4">Записей в карантине нет.</td></tr>{% endfor %}</tbody></table></div>
+{% elif section == "users" %}
+<div class="table-wrap" data-list-window="Пользователи">
+        <table>
+            <thead>
+                <tr>
+                    <th>Логин</th>
+                    <th>Роль</th>
+                    <th>Статус</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for r in rows %}<tr><td><a href="/ui/admin/users/{{ r.id }}">{{ r.username }}</a></td><td>{{ roles[r.role_id] }}</td><td>{{ 'Активен' if r.active else 'Отключён' }}</td></tr>{% endfor %}</tbody></table></div>
+{% elif section == "audit" %}
+<div class="table-wrap" data-list-window="Журнал действий">
+    <table>
+        <thead>
+            <tr>
+                <th>Время, UTC</th>
+                <th>ID пользователя</th>
+                <th>Действие</th>
+                <th>Объект</th>
+            </tr>
+        </thead>
+        <tbody>
+        {% for r in rows %}<tr><td>{{ time(r.created_at) }}</td><td>{{ r.actor_id or '—' }}</td><td>{{ r.action }}</td><td>{{ r.target }}</td></tr>{% else %}<tr><td colspan="4">Действий пока нет.</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% if page_count > 1 %}
+<nav class="admin-pagination" aria-label="Страницы списка"
+     hx-boost="true" hx-target="#admin-list" hx-swap="outerHTML show:none"
+     hx-sync="#admin-list:replace" hx-push-url="true">
+    {% if page_number > 1 %}
+    <a rel="prev" href="?{{ request.url.include_query_params(page=page_number-1, before=page_before).query }}">← Назад</a>
+    {% endif %}
+    <form method="get" action="{{ request.url.path }}">
+        {% for key in ('system_id', 'errors') if key in request.query_params %}
+        <input type="hidden" name="{{ key }}" value="{{ request.query_params[key] }}">
+        {% endfor %}
+        <input type="hidden" name="before" value="{{ page_before }}">
+        <label for="admin-page">Страница</label>
+        <input id="admin-page" type="number" name="page" min="1" max="{{ page_count }}" value="{{ page_number }}" required>
+        <span>из {{ page_count }}</span>
+        <button type="submit" class="quiet">Перейти</button>
+    </form>
+    {% if page_number < page_count %}
+    <a rel="next" href="?{{ request.url.include_query_params(page=page_number+1, before=page_before).query }}">Далее →</a>
+    {% endif %}
+</nav>
+{% endif %}
+</div>

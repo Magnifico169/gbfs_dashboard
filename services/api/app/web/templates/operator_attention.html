@@ -1,22 +1,29 @@
+{% from "help.html" import tip %}
 {% set advice = {
     'Нет транспорта': 'Предложите станцию, где есть транспорт.',
     'Нет свободных мест': 'Предложите место для возврата на другой станции.',
     'Аренда недоступна': 'Уточните причину ограничения аренды.',
     'Есть неисправные': 'Передайте информацию в службу поддержки.'
 } %}
-<section class="panel attention-panel" id="operator-attention" {% if live_fragment %}hx-swap-oob="true"{% endif %}>
-        <div class="section-title"><h2>Обратите внимание</h2>{% if attention_count %}<span>{{ attention_count }}</span>{% endif %}</div>
+<section class="panel attention-panel" id="operator-attention" data-system="{{ system.id }}" {% if live_fragment %}hx-swap-oob="true"{% endif %}>
+        <div class="section-title"><div class="help-heading"><h2>Обратите внимание</h2> {{ tip('operator-attention-help', 'Уведомления всех станций системы.') }}</div><span data-notice-count{% if not attention_count %} hidden{% endif %}>{{ attention_count }}</span></div>
+
         {% if live_attention %}
-        <ul class="attention-list">
+        <div data-notice-list>
+        <label class="read-notice"><input type="checkbox" data-read-all> Прочитать всё</label>
+        <ul class="attention-list" data-list-window="Уведомления оператора">
             {% for row in live_attention %}
-            <li>
-                <a href="/ui/operator/station?{{ {'system_id':system.id,'station_id':row.station_id}|query }}">{{ live_labels[row.station_id] }}</a>
-                <p><strong>{{ row.issue }}.</strong> {{ advice.get(row.issue, 'Уточните состояние, прежде чем рекомендовать станцию.') }}</p>
+            <li data-severity="{{ row.severity }}">
+                {% if row.selectable %}
+                <a data-chart-station="{{ row.station_id }}" href="/ui/operator?{{ dict(board_filters, station_id=row.station_id, q=q, problems=problems|string|lower)|query }}#operator-chart">{{ row.name }}</a>
+                {% else %}<strong>{{ row.name }}</strong>{% endif %}
+                <p><strong>{{ row.issue }}.</strong> {{ 'Проверьте резкое снижение доступности на станции.' if row.capacity_drop else advice.get(row.issue, 'Уточните состояние, прежде чем рекомендовать станцию.') }}</p>
+                <label class="read-notice"><input type="checkbox" data-notice-id="{{ row.message_id }}"
+                       data-station="{{ row.station_id }}"> Прочитано</label>
             </li>
             {% endfor %}
         </ul>
-        {% if attention_count > live_attention|length %}<p><a href="#operator-stations" data-open-stations>Все станции в списке</a></p>{% endif %}
-        {% else %}
-        <p>{{ 'Среди найденных станций проблем нет.' if matched else 'По выбранным условиям станций нет.' }}</p>
+        </div>
         {% endif %}
+        <p data-notice-empty{% if live_attention %} hidden{% endif %}>Нет уведомлений для показа.</p>
     </section>

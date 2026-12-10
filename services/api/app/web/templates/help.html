@@ -1,0 +1,3 @@
+{% macro tip(id, text, label='Пояснение') -%}
+<span class="ui-help"><button type="button" class="help-trigger" aria-label="{{ label }}" aria-describedby="{{ id }}" popovertarget="{{ id }}" popovertargetaction="show">?</button><span id="{{ id }}" class="help-text" role="tooltip" popover="auto">{{ text }}</span></span>
+{%- endmacro %}

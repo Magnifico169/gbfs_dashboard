@@ -1,7 +1,8 @@
-<section class="panel availability-panel">
+{% from "help.html" import tip %}
+<section class="panel availability-panel"{% if operator_view %} id="operator-chart" tabindex="-1"{% endif %}>
             <div class="section-title">
                 <h2>Динамика доступности</h2>
-                <details class="chart-settings">
+                <details class="chart-settings" data-disclosure="chart-settings">
                     <summary>Настроить график</summary>
                     <div class="chart-settings-fields">
                         <label>Показатель
@@ -11,17 +12,16 @@
                                 <option value="docks">Свободные места</option>
                             </select>
                         </label>
+                        {% if station_id %}
                         <label>Вид графика
                             <select data-chart-setting="style">
                                 <option value="line">Линия</option>
                                 <option value="bars">Столбцы</option>
                             </select>
                         </label>
-                        <label>Цвет данных
+                        {% endif %}
+                        <label data-series-color>Цвет данных
                             <input type="color" data-chart-setting="color" value="#087f72">
-                        </label>
-                        <label>Цвет сравнения
-                            <input type="color" data-chart-setting="comparisonColor" value="#6f75a9">
                         </label>
                         <label>Толщина линии
                             <select data-chart-setting="lineWidth" data-line-control>
@@ -35,19 +35,53 @@
                                 <option value="dotted">Точечная</option>
                             </select>
                         </label>
+                        {% if not operator_view %}
+                        <label class="check">
+                            <input type="checkbox" data-chart-setting="nextDay">
+                            Следующий день по прошлой неделе
+                        </label>
+                        {% endif %}
+                        {% if compare %}
+                        <fieldset class="comparison-settings">
+                            <legend>Период сравнения</legend>
+                            <label>Вид ряда <select data-chart-setting="comparisonStyle">
+                                <option value="line">Линия</option><option value="bars">Столбцы</option>
+                            </select></label>
+                            <label>Цвет <input type="color" data-chart-setting="comparisonColor" value="#6f75a9"></label>
+                            <label>Толщина линии <select data-chart-setting="comparisonWidth" data-line-control="comparison">
+                                {% for width in range(1, 6) %}<option value="{{ width }}">{{ width }} px</option>{% endfor %}
+                            </select></label>
+                            <label>Тип линии <select data-chart-setting="comparisonLineType" data-line-control="comparison">
+                                <option value="solid">Сплошная</option><option value="dashed">Штриховая</option><option value="dotted">Точечная</option>
+                            </select></label>
+                        </fieldset>
+                        {% endif %}
+                        {% if not operator_view %}
+                        <label class="check">
+                            <input type="checkbox" data-chart-setting="ema" checked>
+                            Экспоненциальное среднее (EMA)
+                        </label>
                         <label class="check">
                             <input type="checkbox" data-chart-setting="trend" aria-describedby="trend-description">
                             Среднее и диапазон колебаний
                         </label>
-                        <p id="trend-description" class="muted">Среднее за 20 точек и границы в два стандартных отклонения.</p>
+                        {{ tip('trend-description', 'Среднее и границы (±2 стандартных отклонения) рассчитываются по последним 20 наблюдениям. Пока точек меньше, используются все доступные после начала ряда или пропуска.') }}
+                        {% endif %}
                     </div>
                 </details>
             </div>
-            <p class="muted">{{ station_labels.get(station_id, report.station.name) if report.station else 'Средние значения на наблюдаемую станцию' }} · {{ periods[preset] if preset != 'custom' else 'Выбранный период' }}</p>
-            {% if previous %}
-            <p class="comparison-note">Период сравнения <strong>{{ previous.start|clock(system.timezone) }} — {{ previous.end|clock(system.timezone) }}</strong>.
-                {% if previous.series %}Пунктир показывает его значения в той же точке относительно начала периода.{% else %}За эти даты нет наблюдений.{% endif %}</p>
+            {% if operator_view %}
+            <div class="chart-station-field">
+                <label for="chart-station">Станция для графика</label> {{ tip('station-picker-help', 'Рядом с названием станции показано, сколько транспорта доступно к аренде сейчас.') }}
+                {% include "operator_chart_stations.html" %}
+            </div>
             {% endif %}
-            <div class="chart" data-chart="report-data" data-kind="report" data-default-metric="{{ default_metric }}" data-timezone="{{ system.timezone }}"></div>
-            {% if not report.series and not operator_view %}<p class="muted">История накапливается по мере поступления данных. Выберите период, в котором есть наблюдения.</p>{% endif %}
+            <p class="muted"><span data-chart-scope>{{ station_labels.get(station_id, report.station.name) if report.station else 'Средние значения на наблюдаемую станцию' }}</span> · <span data-chart-period-title>{{ periods[preset] if preset != 'custom' else 'Выбранный период' }}</span></p>
+            {% if previous %}
+            <p class="comparison-note">Период сравнения <strong data-comparison-dates>{{ previous.start|clock(system.timezone, '%d.%m.%Y %H:%M') }} — {{ previous.end|clock(system.timezone, '%d.%m.%Y %H:%M') }}</strong>.
+                {{ tip('comparison-help', 'Значения второго ряда выровнены относительно начала сравниваемых периодов.') }}</p>
+            {% endif %}
+            <p class="muted" data-reference-note hidden></p>
+            <div class="chart" data-chart="report-data" data-kind="report" {% if not station_id %}data-all-stations{% endif %} {% if chart_dates_only %}data-date-only{% endif %} data-default-metric="{{ default_metric }}" data-timezone="{{ system.timezone }}"></div>
+            {% if not operator_view %}<p class="muted" data-history-help {% if report.series %}hidden{% endif %}>{{ tip('history-help', 'История накапливается по мере поступления данных. Выберите период, в котором есть наблюдения.') }}</p>{% endif %}
         </section>

@@ -1,10 +1,10 @@
 {% set report_url = '/ui/operator' %}
 {% set report_target = '#operator-dashboard' %}
 {% set report_sync = '#station-filter:replace' %}
-{% set default_metric = 'occupancy' if stock else 'bikes' %}
-<div id="operator-dashboard" data-system-timezone="{{ system.timezone }}">
+{% set default_metric = 'bikes' %}
+<div id="operator-dashboard" {% if not zone_has_stations %}hx-get="{{ request.url }}" hx-trigger="every 30s" hx-target="this" hx-swap="outerHTML"{% endif %} data-system-timezone="{{ system.timezone }}">
     <div class="heading analytics-heading">
-        <h1>Обзор зоны</h1>
+        <h1>Обзор станций</h1>
         {% if zone_has_stations %}<span class="live-dot">Обновление в реальном времени</span>{% endif %}
     </div>
 
@@ -19,8 +19,10 @@
         {% include "operator_attention.html" %}
     </div>
 
-    <details class="report-details" data-report-details {% if q or problems or page > 1 %}open{% endif %}>
-        <summary>{{ 'Карта, станции и события' if zone_has_stations else 'Станции и события' }}</summary>
+    {% include "station.html" %}
+
+    <details class="report-details" data-disclosure="stations-and-map" data-report-details {% if q or problems or page > 1 %}open{% endif %}>
+        <summary>{{ 'Станции, карта и события' if zone_has_stations else 'Станции и события' }}</summary>
         <form id="station-filter" class="filters" action="/ui/operator" data-system="{{ system.id }}"
               hx-get="/ui/operator" hx-target="#operator-board"
               hx-trigger="submit, input changed delay:300ms from:input[name=q], change from:input[type=checkbox]"
@@ -38,7 +40,7 @@
             </label>
             <label class="check">
                 <input type="checkbox" name="problems" value="true" {% if problems %}checked{% endif %}>
-                Требуют внимания
+                Только станции без транспорта на карте
             </label>
         </form>
         <div id="operator-board" data-stream-system="{{ system.id }}" hx-get="/ui/operator" hx-include="#station-filter"
@@ -47,8 +49,9 @@
         </div>
     </details>
     {% set chart_report = {'start':report.start,'end':report.end,'series':report.series,'resolution':report.resolution} %}
-    <script type="application/json" id="report-data">{{ {'report':chart_report,'previous':{'start':previous.start,'series':previous.series} if previous else none}|tojson }}</script>
+    <script type="application/json" id="report-data">{{ {'report':chart_report,'previous':{'start':previous.start,'end':previous.end,'series':previous.series} if previous else none}|tojson }}</script>
     {% else %}
     {% include "operator_notice.html" %}
+    {% include "operator_attention.html" %}
     {% endif %}
 </div>

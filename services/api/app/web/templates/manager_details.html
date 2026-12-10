@@ -1,32 +1,33 @@
-<details class="report-details" data-report-details>
-    <summary>Подробная аналитика и качество данных</summary>
+{% from "help.html" import tip %}
+<details class="report-details" data-disclosure="analytics" data-report-details>
+    <summary>Подробная аналитика</summary>
     <p class="muted">Данные обработаны до {{ report.processed_until|clock(system.timezone) }}.
         Суммарное время наблюдений по станциям — {{ (report.total.observed_seconds/3600)|number }} ч.
         Без транспорта — {{ (report.total.empty_seconds/3600)|number if report.total.observed_seconds else '—' }} ч.
         Без свободных мест — {{ (report.total.full_seconds/3600)|number if report.total.docks_observed_seconds else '—' }} ч.
-        {% if report.estimated %}Значения на границах периода оценены по доле наблюдаемого времени.{% endif %}</p>
+        {% if report.estimated %}{{ tip('estimated-help', 'Значения на границах периода оценены по доле наблюдаемого времени.') }}{% endif %}</p>
     <div class="workspace">
         <section class="panel">
-            <h2>Профиль загрузки</h2>
-            <p class="muted">Доля занятых мест по местному часу и дню недели за последние 28 дней.</p>
+            <div class="help-heading"><h2>Профиль загрузки</h2> {{ tip('profile-help', 'Доля занятых мест по местному часу и дню недели за выбранный период.') }}</div>
+
             <div class="chart" data-chart="report-data" data-kind="profile" data-timezone="{{ system.timezone }}"></div>
         </section>
         <section class="panel">
-            <h2>Прогноз загрузки</h2>
-            <p class="muted">Ожидаемая доля занятых мест в первые часы после конца периода.</p>
+            <div class="help-heading"><h2>Прогноз загрузки</h2> {{ tip('forecast-help', 'Ожидаемая доля занятых мест в первые часы после конца периода.') }}</div>
+
             {% if not station_id %}<p>Выберите станцию для прогноза.</p>
-            {% elif not report.forecast or not report.forecast.points %}<p>Недостаточно данных. Нужны наблюдения как минимум за семь дней и три наблюдения на каждый прогнозируемый час.</p>
             {% else %}
                 <div class="chart" data-chart="report-data" data-kind="forecast" data-timezone="{{ system.timezone }}"></div>
-                <p class="muted">Расчёт {{ report.forecast.anchor|clock(system.timezone) }}, история {{ report.forecast.history_days }} дней.</p>
+                <p data-forecast-empty {% if report.forecast and report.forecast.points %}hidden{% endif %}>Недостаточно данных. {{ tip('forecast-data', 'Нужны наблюдения как минимум за семь дней и три наблюдения на каждый прогнозируемый час.') }}</p>
+                <p class="muted" data-forecast-info></p>
             {% endif %}
         </section>
     </div>
 
     <section class="panel ranking-panel">
-        <h2 id="station-ranking-title">Рейтинг станций</h2>
-        <p class="muted">Оборот — нижняя оценка перемещений, включая аренду, возврат, перераспределение и обслуживание. Нажмите на заголовок столбца для сортировки.</p>
-        <div class="table-wrap station-ranking" role="region" aria-labelledby="station-ranking-title" tabindex="0">
+        <div class="help-heading"><h2 id="station-ranking-title">Рейтинг станций</h2> {{ tip('ranking-help', 'Оборот — нижняя оценка перемещений, включая аренду, возврат, перераспределение и обслуживание. Нажмите на заголовок столбца для сортировки.') }}</div>
+
+        <div class="table-wrap station-ranking" data-list-window="Рейтинг станций" role="region" aria-labelledby="station-ranking-title" tabindex="0">
             <table data-sortable>
                 <thead><tr>
                     {% for label, kind in [('Станция','text'),('Регион','text'),('Мест','number'),('Оборот / место','number'),('Среднее доступно','number'),('Пусто, ч','number'),('Полно, ч','number')] %}
@@ -50,31 +51,10 @@
         </div>
     </section>
 
-    <div class="workspace">
-        <section class="panel">
-            <h2>Выбытия транспорта по часам</h2>
-            <p class="muted">Нижняя оценка по счётчикам станций за выбранный период.</p>
-            <div class="chart" data-chart="report-data" data-kind="demand" data-timezone="{{ system.timezone }}"></div>
-        </section>
-        <section class="panel">
-            <h2>Доля электрического транспорта</h2>
-            <p class="muted">Доля среди доступного транспорта за выбранный период, взвешенная по времени.</p>
-            <div class="chart" data-chart="report-data" data-kind="electric" data-timezone="{{ system.timezone }}"></div>
-        </section>
-    </div>
-
     <section class="panel">
-        <h2>Парк и качество источника</h2>
-        <p>Станций в справочнике зоны — {{ catalog|length }}. Станций с наблюдениями в отчёте — {{ report.ranking|length }}.</p>
-        <div class="table-wrap"><table>
-            <thead><tr><th>Регион</th><th>Станций / мест</th></tr></thead>
-            <tbody>{% for region, summary in regions.items() %}
-                <tr><td>{{ region }}</td><td>{{ summary.count }} / {{ summary.capacity }}</td></tr>
-            {% endfor %}</tbody>
-        </table></div>
-        <p class="muted">Доля электрического транспорта по станциям на момент последней проверки.</p>
-        <ul>{% for row in report.insights if row.electric_share is defined %}
-            <li>{{ row.station_id }} · {{ (row.electric_share*100)|round(1) }} % · {{ row.as_of|clock(system.timezone) }}</li>
-        {% else %}<li>Состав парка пока неизвестен.</li>{% endfor %}</ul>
+        <div class="help-heading"><h2>Сколько транспорта забрали по часам</h2> {{ tip('departures-help', 'Сумма уменьшений остатка за выбранный период по местному часу. Учитывает аренду и обслуживание.') }}</div>
+
+        <div class="chart" data-chart="report-data" data-kind="demand" data-timezone="{{ system.timezone }}"></div>
     </section>
+
 </details>

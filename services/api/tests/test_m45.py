@@ -1,7 +1,9 @@
 import csv
 import io
+import json
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import select, text
@@ -14,6 +16,7 @@ from app.models import (
     RollupCursor,
     Station,
     StationCurrent,
+    StationEvent,
     StationInsight,
     StationRollup,
     System,
@@ -56,13 +59,58 @@ def add_station(session, system_id, station_id, now, lat=48.85, lon=2.35, report
     )
 
 
+def test_priority_updates_threshold_and_nearest_stations():
+    from app.web.routes import priority_stations
+
+    catalog = [
+        {"station_id": str(i), "lat": 35.68 + i / 10000, "lon": 139.76}
+        for i in reversed(range(1001))
+    ]
+    assert priority_stations(catalog=catalog[1:], station_id="0", neighbor_count=10) == []
+    assert priority_stations(catalog=catalog, station_id="", neighbor_count=15) == []
+    for count in (10, 15):
+        assert priority_stations(catalog=catalog, station_id="0", neighbor_count=count) == [
+            str(i) for i in range(count + 1)
+        ]
+
+
+def test_station_batches_obey_access_and_size(auth_env):
+    client, _, _, _, _ = auth_env
+    for login, role in (("north", "operator"), ("manager", "manager")):
+        ui_login(client, login)
+        url = f"/ui/{role}/station-updates"
+        params = {"system_id": SYSTEM, "station_id": "s1"}
+        response = client.post(url, params=params, json=["s1", "s2"])
+        assert response.status_code == 200
+        batch = response.json()
+        assert [row["id"] for row in batch["stations"]] == ["s1"]
+        assert "load" in batch
+        assert ("summary" in batch) == (role == "operator")
+        assert client.post(url, params=params, json=["s1"] * 101).status_code == 422
+        blocked = client.post(url, params={**params, "station_id": "s2"}, json=["s2"])
+        assert blocked.json() == {"stations": []}
+
+
 def test_operator_pages_zone_and_errors(auth_env):
     client, _, _, _, _ = auth_env
     assert client.get("/").status_code == 200
     assert client.get("/ui/operator").status_code == 401
     response = ui_login(client, "north")
     assert response.status_code == 200, response.text
-    assert "s2" not in response.text
+    before, _, after = response.text.partition('id="operator-attention"')
+    alerts, _, rest = after.partition("</section>")
+    assert 'data-station="s2"' in alerts
+    assert 'data-chart-station="s2"' not in alerts
+    assert "s2" not in before + rest
+    for setting in ("trend", "ema", "nextDay"):
+        assert f'data-chart-setting="{setting}"' not in response.text
+    chart = client.get(
+        "/ui/operator", params={"next_day": "true"}, headers={"X-Chart-Kind": "report"}
+    )
+    assert chart.status_code == 200
+    assert "reference" not in chart.json()
+    wiki = client.get("/wiki").text
+    assert "EMA" not in wiki and "Следующий день по прошлой неделе" not in wiki
     assert "Динамика доступности" in response.text
     assert "Транспорт и места" in response.text
     assert "Обратите внимание" in response.text
@@ -73,6 +121,9 @@ def test_operator_pages_zone_and_errors(auth_env):
     assert client.get("/static/app.js").status_code == 200
     station = client.get("/ui/operator/station", params={"station_id": "s1"})
     assert station.status_code == 200, station.text
+    assert station.history[0].status_code == 303
+    assert station.url.path == "/ui/operator"
+    assert 'id="station-summary"' in station.text
     assert "Ближайшие с транспортом" in station.text
     forbidden = client.get("/ui/operator/station", params={"station_id": "s2"})
     assert forbidden.status_code == 404
@@ -106,10 +157,110 @@ def test_operator_pages_zone_and_errors(auth_env):
     assert client.get("/ui/operator").status_code == 401
 
 
+def test_map_attention_filter_uses_only_confirmed_empty_stations(auth_env):
+    client, database, _, _, now = auth_env
+    with database.transaction() as session:
+        for key, bikes, docks, age in (
+            ("empty-now", 0, 5, 0),
+            ("no-docks", 5, 0, 0),
+            ("formerly-empty", 0, 5, 60),
+        ):
+            add_station(
+                session=session,
+                system_id=SYSTEM,
+                station_id=key,
+                now=now,
+                reported_at=now - timedelta(minutes=age),
+            )
+            station = session.scalar(select(Station).where(Station.station_id == key))
+            station.region_id = "r1"
+            station.capacity = 20 if key == "empty-now" else None
+            current = session.get(StationCurrent, (SYSTEM, key))
+            current.bikes_available = bikes
+            current.docks_available = docks
+
+    ui_login(client, "north")
+    page = client.get("/ui/operator", params={"problems": "true"})
+    assert page.status_code == 200
+    markers = json.loads(page.text.split('id="map-data">', 1)[1].split("</script>", 1)[0])
+    assert [row["station_id"] for row in markers] == ["empty-now"]
+    table = page.text.split('id="operator-stations"', 1)[1].split("</table>", 1)[0]
+    alerts = page.text.split('id="operator-attention"', 1)[1].split("</section>", 1)[0]
+    assert "Доступный транспорт / вместимость" in table
+    assert "<td>0 / 20" in table
+    assert "<td>5 / —" in table
+    for key in ("empty-now", "no-docks", "formerly-empty"):
+        assert f'data-chart-station="{key}"' in table
+        assert f'data-station="{key}"' in alerts
+
+
+def test_operator_event_list_shows_actions_and_counts(auth_env):
+    client, database, _, _, now = auth_env
+    with database.transaction() as session:
+        for kind, details in (
+            ("bikes_added", {"count": 3, "lower_bound": True}),
+            ("bikes_removed", {"count": 1}),
+            ("empty", None),
+        ):
+            session.add(
+                StationEvent(
+                    system_id=SYSTEM,
+                    station_id="s1",
+                    occurred_at=now,
+                    event_type=kind,
+                    details=details,
+                )
+            )
+    page = ui_login(client, "north")
+    assert page.status_code == 200
+    events = page.text.split('class="event-list"', 1)[1].split("</ul>", 1)[0]
+    assert "Вернули 3 шт." in events
+    assert "Забрали 1 шт." in events
+    assert "Транспорт закончился" in events
+    assert "bikes_" not in events and "count" not in events
+
+
+def test_capacity_drop_requires_a_full_previous_measurement(auth_env):
+    client, database, _, _, now = auth_env
+    with database.transaction() as session:
+        for key, previous, current in (
+            ("drop", 20, 2),
+            ("threshold", 20, 3),
+            ("gradual", 5, 2),
+        ):
+            add_station(session=session, system_id=SYSTEM, station_id=key, now=now)
+            station = session.scalar(select(Station).where(Station.station_id == key))
+            station.capacity = 20
+            station.region_id = "r1"
+            state = session.get(StationCurrent, (SYSTEM, key))
+            state.bikes_available = current
+            session.add(
+                StationEvent(
+                    system_id=SYSTEM,
+                    station_id=key,
+                    occurred_at=now,
+                    event_type="bikes_removed",
+                    details={"count": previous - current},
+                )
+            )
+    ui_login(client, "north")
+    alert = "После полной загрузки осталось 2 из 20 (меньше 15%)"
+    for key in ("drop", "threshold", "gradual"):
+        response = client.get("/ui/operator", params={"station_id": key})
+        assert response.status_code == 200
+        summary = response.text.split('id="station-summary"', 1)[1].split('class="metrics"', 1)[0]
+        assert (alert in summary) == (key == "drop")
+        attention = response.text.split('id="operator-attention"', 1)[1].split("</section>", 1)[0]
+        assert alert in attention
+        assert 'data-severity="critical"' in attention
+
+
 def test_manager_pages_empty_report_and_role_boundaries(auth_env):
     client, _, _, _, now = auth_env
     response = ui_login(client, "manager")
     assert response.status_code == 200, response.text
+    for setting in ("trend", "ema", "nextDay"):
+        assert f'data-chart-setting="{setting}"' in response.text
     assert "Недостаточно данных" not in response.text  # сеть предлагает выбор станции
     assert '<select name="system_id">' not in response.text
     assert '<option value="month" selected>' in response.text
@@ -193,7 +344,7 @@ def test_monitoring_filters_stale_and_incomplete_systems(auth_env):
         assert '<option value="other"' not in page.text
     empty = client.get("/ui/operator", params={"system_id": "other"})
     assert empty.status_code == 200
-    assert "В зоне нет станций" in empty.text
+    assert "Нет доступных станций с координатами" in empty.text
     assert "Динамика доступности" not in empty.text
     assert 'class="station-map"' not in empty.text
     assert 'value="other"' not in client.get("/register").text
@@ -206,7 +357,10 @@ def test_monitoring_filters_stale_and_incomplete_systems(auth_env):
         assert "Central · mapped" in page.text
         assert "Central · same-place" in page.text
         if role == "operator":
-            assert "old-empty-station" not in page.text
+            before, _, after = page.text.partition('id="operator-attention"')
+            alerts, _, rest = after.partition("</section>")
+            assert 'data-station="old-empty-station"' in alerts
+            assert "old-empty-station" not in before + rest
     assert (
         client.get(
             "/ui/operator", params={"system_id": "fresh", "station_id": "old-empty-station"}
@@ -326,6 +480,90 @@ def test_demo_presets_use_last_processed_data_and_keep_custom_dates(auth_env):
     assert result.status_code == 200, result.text
     assert '<option value="custom" selected>' in result.text
     assert "required disabled" not in result.text
+
+
+def test_chart_period_and_next_day_use_the_selected_stations_observations(auth_env):
+    client, database, _, _, now = auth_env
+    with database.transaction() as session:
+        zone = ZoneInfo(session.get(System, SYSTEM).timezone)
+        day = (
+            (now - timedelta(days=14))
+            .astimezone(zone)
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+        )
+        source = day - timedelta(days=6)
+        for key in ("s1", "s2"):
+            station = session.scalar(
+                select(Station).where(Station.system_id == SYSTEM, Station.station_id == key)
+            )
+            station.capacity = 20
+            for instant, bikes in ((source - timedelta(hours=12), 7), (source, 4), (day, 10)):
+                session.add(
+                    StationRollup(
+                        system_id=SYSTEM,
+                        station_id=key,
+                        resolution="10m",
+                        bucket_start=instant,
+                        bucket_end=instant + timedelta(minutes=10),
+                        observed_seconds=600,
+                        bikes_seconds=(bikes if key == "s1" else 19) * 600,
+                        docks_seconds=6000,
+                        docks_observed_seconds=600,
+                        empty_seconds=0,
+                        full_seconds=0,
+                        samples=1,
+                        bikes_added=0,
+                        bikes_removed=bikes,
+                    )
+                )
+    ui_login(client, "manager")
+    for instant, bikes in ((source, 4), (day, 10)):
+        date = instant.date().isoformat()
+        params = {"preset": "custom", "days": f"{date}/{date}"}
+        profile = client.get(
+            "/ui/manager", params=params, headers={"X-Chart-Kind": "profile"}
+        ).json()["report"]["profile"]
+        assert len(profile) == 1
+        assert profile[0]["occupancy"] == pytest.approx(bikes / 20)
+        demand = client.get(
+            "/ui/manager", params=params, headers={"X-Chart-Kind": "demand"}
+        ).json()["report"]["departures"]
+        assert demand == [bikes] + [None] * 23
+    reference = client.get(
+        "/ui/manager", params={**params, "next_day": "true"}, headers={"X-Chart-Kind": "report"}
+    ).json()["reference"]
+    target = day + timedelta(days=1)
+    assert reference["source_day"] == source.date().isoformat()
+    assert reference["target_day"] == target.date().isoformat()
+    assert datetime.fromisoformat(reference["start"]) == target
+    assert datetime.fromisoformat(reference["end"]) == target + timedelta(days=1)
+    assert len(reference["series"]) == 1
+    assert reference["series"][0]["bikes_mean"] == 4
+    end = day + timedelta(hours=12, minutes=3, seconds=17)
+    chart = client.get(
+        "/ui/manager",
+        params={
+            "preset": "custom",
+            "start": day.isoformat(),
+            "end": end.isoformat(),
+            "by_station": "true",
+            "next_day": "true",
+        },
+        headers={"X-Chart-Kind": "report"},
+    ).json()
+    assert set(chart["report"]["stations"]) == {"s1"}
+    assert chart["report"]["stations"]["s1"] == [[day.timestamp(), 6000, 600, 6000, 600]]
+    reference = chart["reference"]
+    assert datetime.fromisoformat(reference["start"]) == end
+    assert datetime.fromisoformat(reference["end"]) == target + timedelta(days=1)
+    first, following = reference["series"]
+    assert datetime.fromisoformat(first["bucket_start"]) == end
+    assert datetime.fromisoformat(first["bucket_end"]) == day + timedelta(hours=12, minutes=10)
+    assert first["bikes_mean"] == 7
+    assert first["bikes_total"] == 7
+    assert first["docks_total"] == 10
+    assert datetime.fromisoformat(following["bucket_start"]) == target
+    assert following["bikes_mean"] == 4
 
 
 def test_reports_edges_weighting_rls_and_insights(auth_env):

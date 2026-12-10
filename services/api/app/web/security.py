@@ -9,7 +9,13 @@ PUBLIC_DEMO_PATHS = ("/demo", "/demo/report.csv")
 
 
 def is_browser_path(path: str) -> bool:
-    return path.startswith("/ui/") or path in ("/", "/login", "/register", *PUBLIC_DEMO_PATHS)
+    return path.startswith("/ui/") or path in (
+        "/",
+        "/login",
+        "/register",
+        "/wiki",
+        *PUBLIC_DEMO_PATHS,
+    )
 
 
 class BrowserSecurityMiddleware:

@@ -1,0 +1,14 @@
+{% from "help.html" import tip %}
+<div id="current-load" class="current-load"{% if live_fragment %} hx-swap-oob="true"{% endif %}>
+    <p>{{ 'Последняя известная загруженность' if current_load and current_load.observed_at else 'Текущая загруженность' }}</p>
+    {% if current_load %}
+    <p class="occupancy-count"><strong>{{ current_load.bikes|round|int }}</strong> / {{ current_load.places|round|int if current_load.places is not none else '—' }}</p>
+    {% if current_load.places %}<meter min="0" max="{{ current_load.places }}" value="{{ current_load.bikes }}" aria-label="Текущая доля занятых мест"></meter>{% endif %}
+    <p class="muted">{% if station_id %}{{ (live_labels if operator_view else station_labels)[station_id] }}{% else %}Учтено станций: {{ current_load.stations }}. {{ tip('load-help', 'Транспорт и вместимость в среднем по учтённым станциям.') }}{% endif %}</p>
+    {% if current_load.observed_at %}
+    <p class="muted">{{ 'По последним интервалам наблюдения' if current_load.averaged else 'По последним замерам' }} · {{ current_load.observed_at|clock(system.timezone) }}</p>
+    {% endif %}
+    {% else %}
+    <p class="muted">Нет данных о загрузке {{ 'выбранной станции' if station_id else 'станций с известной вместимостью' }}.</p>
+    {% endif %}
+</div>
