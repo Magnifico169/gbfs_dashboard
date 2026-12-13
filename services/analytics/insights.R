@@ -47,7 +47,8 @@ profile_and_forecast <- function(rows, capacity, anchor, zone) {
 }
 
 run_insights <- function(connection, system_id, zone, anchor, stale_after_s) {
-  DBI::dbWithTransaction(connection, {
+  # Досрочный return должен завершать только расчёт, чтобы DBI закрыл транзакцию.
+  calculate_insights <- function() {
     locked <- DBI::dbGetQuery(
       connection,
       "select pg_try_advisory_xact_lock(hashtextextended($1, 4)) as locked",
@@ -122,5 +123,6 @@ run_insights <- function(connection, system_id, zone, anchor, stale_after_s) {
     DBI::dbExecute(connection, paste(
       "delete from mart.load_forecast where system_id = $1 and anchor < $2"
     ), params = list(system_id, anchor - 90 * 86400))
-  })
+  }
+  DBI::dbWithTransaction(connection, calculate_insights())
 }

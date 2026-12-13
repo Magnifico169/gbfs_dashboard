@@ -21,12 +21,18 @@
             <div class="notice warning" role="status">Пока нет доступных систем.
                 Регистрация станет доступна после загрузки справочников.</div>
         {% endif %}
-        <label for="register-username">Логин</label> {{ tip('register-username-help', 'Латинские буквы, цифры и символы _, ., @, -.') }}
+        <div class="help-heading">
+            <label for="register-username">Логин</label>
+            {{ tip('register-username-help', 'Латинские буквы, цифры и символы _, ., @, -.') }}
+        </div>
         <input id="register-username" name="username" autocomplete="username"
                value="{{ values.username or '' }}" required maxlength="100"
                pattern="[a-zA-Z0-9_.@\-]+" autofocus>
 
-        <label for="register-password">Пароль</label> {{ tip('register-password-help', 'Не менее 12 символов.') }}
+        <div class="help-heading">
+            <label for="register-password">Пароль</label>
+            {{ tip('register-password-help', 'Не менее 12 символов.') }}
+        </div>
         <input id="register-password" name="password" type="password" autocomplete="new-password"
                required minlength="12" maxlength="1024">
 

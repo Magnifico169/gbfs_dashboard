@@ -876,10 +876,14 @@ th button {
   line-height: 1.9;
   color: #788a7d;
 }
-.login form label {
-  margin: 20px 0;
+.login form > label,
+.login form > .help-heading {
+  margin-top: 20px;
 }
-.login form button {
+.login form .help-heading {
+  align-items: center;
+}
+.login form > button[type="submit"] {
   width: 100%;
   margin-top: 15px;
 }
@@ -1126,6 +1130,9 @@ input[name="poll_interval_s"]:disabled + .poll-interval-value {
   [data-list-window] {
     max-height: min(36vh, 16rem);
     overflow: auto;
+  }
+  :where(#operator-stations) [data-list-window] {
+    max-height: 18rem;
   }
   [data-list-window][data-expanded="true"] {
     max-height: 76vh;

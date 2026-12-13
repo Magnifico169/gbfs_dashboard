@@ -157,6 +157,67 @@ def test_operator_pages_zone_and_errors(auth_env):
     assert client.get("/ui/operator").status_code == 401
 
 
+def test_operator_load_sums_visible_stations_on_page_and_refresh(auth_env):
+    client, database, _, _, now = auth_env
+    with database.transaction() as session:
+        for key, bikes in (("s1", 15), ("second", 16), ("third", 17)):
+            if key != "s1":
+                add_station(session=session, system_id=SYSTEM, station_id=key, now=now)
+            station = session.scalar(select(Station).where(Station.station_id == key))
+            station.region_id = "r1"
+            station.capacity = 24
+            current = session.get(StationCurrent, (SYSTEM, key))
+            current.bikes_available = bikes
+            current.docks_available = 24 - bikes
+            session.add(
+                StationInsight(
+                    system_id=SYSTEM,
+                    station_id=key,
+                    as_of=now,
+                    quality="fresh",
+                    age_seconds=0,
+                    occupancy=bikes / 24,
+                    empty_seconds=0,
+                    full_seconds=0,
+                    profile=[],
+                )
+            )
+
+    page = ui_login(client=client, name="north")
+    assert "<strong>48</strong> / 72" in page.text
+    assert "Учтено станций: 3" in page.text
+    partial = client.get(url="/ui/operator?q=third", headers={"HX-Request": "true"})
+    assert "<strong>48</strong> / 72" in partial.text
+    station = client.get(url="/ui/operator", params={"station_id": "third"})
+    assert "<strong>17</strong> / 24" in station.text
+    manager = ui_login(client=client, name="manager")
+    assert "<strong>16</strong> / 24" in manager.text
+
+
+def test_operator_period_sums_station_means_with_different_coverage():
+    from app.web.routes import report_stock
+
+    def sample(key, bikes, duration):
+        return {
+            "station_id": key,
+            "bikes_mean": bikes,
+            "docks_mean": 24 - bikes,
+            "observed_seconds": duration,
+            "docks_observed_seconds": duration,
+        }
+
+    first = sample(key="first", bikes=15, duration=600)
+    second = sample(key="second", bikes=17, duration=1800)
+    report = {"ranking": [first, second, sample(key="other", bikes=10, duration=600)]}
+    ids = {"first", "second"}
+    stock = report_stock(report=report, station_ids=ids)
+    assert (stock["bikes"], stock["places"]) == (32, 48)
+    second["docks_observed_seconds"] = 0
+    stock = report_stock(report=report, station_ids=ids)
+    assert stock["bikes"] == 32 and stock["places"] is None
+    assert report_stock(report=report, station_ids=set()) is None
+
+
 def test_map_attention_filter_uses_only_confirmed_empty_stations(auth_env):
     client, database, _, _, now = auth_env
     with database.transaction() as session:

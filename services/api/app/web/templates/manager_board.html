@@ -3,7 +3,7 @@
 {% set export_url = '/demo/report.csv' if public_demo else '/ui/report.csv' %}
 {% set export_params = {'station_id':station_id, 'start':start, 'end':end} %}
 {% if not public_demo %}{% set export_params = dict(export_params, system_id=system.id) %}{% endif %}
-{% set default_metric = 'occupancy' if stock else 'bikes' %}
+{% set default_metric = 'occupancy' if stock.places else 'bikes' %}
 <div id="analytics" data-system-timezone="{{ system.timezone }}">
     <div class="heading analytics-heading">
         <div>

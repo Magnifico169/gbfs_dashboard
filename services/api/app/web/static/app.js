@@ -90,11 +90,13 @@ function chart(element, data, series, time = true, percent = false) {
   }
   const zone = element.dataset.timezone || "UTC";
   const dateOnly = element.hasAttribute("data-date-only");
+  const demand = element.dataset.kind === "demand";
+  const hourLabel = hour => String(hour).padStart(2, "0") + ":00";
   const calendarDate = new Intl.DateTimeFormat("ru-RU", { timeZone: zone });
   const minutesFormat = chartDateTime(zone);
   const secondsFormat = chartDateTime(zone, true);
   let fullRange;
-  const minute = time ? 60 : 1 / 60;
+  const minimumSpan = demand ? 1 : time ? 60 : 1 / 60;
   const reset = document.createElement("button");
   reset.type = "button";
   reset.className = "chart-reset";
@@ -102,13 +104,15 @@ function chart(element, data, series, time = true, percent = false) {
   reset.disabled = true;
 
   function zoomRange(_, min, max) {
-    if (!fullRange || max - min >= minute) return [min, max];
-    const span = Math.min(minute, fullRange.max - fullRange.min);
+    if (demand && !fullRange) return [-0.5, 23.5];
+    if (!fullRange || max - min >= minimumSpan) return [min, max];
+    const span = Math.min(minimumSpan, fullRange.max - fullRange.min);
     const left = Math.max(fullRange.min, Math.min((min + max - span) / 2, fullRange.max - span));
     return [left, left + span];
   }
   function tickLabel(plot, value) {
     if (value == null) return "—";
+    if (demand) return hourLabel(value);
     const span = plot.scales.x.max - plot.scales.x.min;
     const zoomed = fullRange && span < fullRange.max - fullRange.min;
     const showSeconds = zoomed && span <= (time ? 3600 : 1);
@@ -142,12 +146,14 @@ function chart(element, data, series, time = true, percent = false) {
       scales: {
         x: { time, range: zoomRange },
         ...(percent ? { y: { range: (_, min, max) => [Math.min(0, min), Math.max(100, max)] } }
-          : byStation(element) ? { y: { range: (_, min, max) => [Math.min(0, min), Math.max(1, max * 1.05)] } } : {}),
+          : demand || byStation(element) ? { y: { range: (_, min, max) => [Math.min(0, min), Math.max(1, max * 1.05)] } } : {}),
       },
       series: [
         {
-          label: time ? (dateOnly ? "Дата" : "Время") : "Час",
-          value: tickLabel,
+          label: demand ? "Местное время" : time ? (dateOnly ? "Дата" : "Время") : "Час",
+          value: (plot, value) => demand && value != null
+            ? hourLabel(value) + "–" + hourLabel(value + 1)
+            : tickLabel(plot, value),
         },
         ...series.map((s, index) => ({
           ...s,
@@ -155,7 +161,9 @@ function chart(element, data, series, time = true, percent = false) {
           spanGaps: false,
           value: (_, v, _seriesIndex, point) => {
             const value = s.stationValues ? s.stationValues[point] : v;
-            return value == null ? "—" : value.toFixed(2) + (percent ? "%" : "");
+            if (value == null) return "—";
+            if (demand) return value.toLocaleString("ru-RU", { maximumFractionDigits: 2 });
+            return value.toFixed(2) + (percent ? "%" : "");
           },
         })),
       ],
@@ -188,8 +196,7 @@ function chart(element, data, series, time = true, percent = false) {
       axes: [
         {
           values: (plot, ticks) => ticks.map(value => tickLabel(plot, value)),
-          space: 140,
-          size: 65,
+          ...(demand ? { incrs: [1, 2, 3, 4, 6, 12, 24], space: 48, size: 40 } : { space: 140, size: 65 }),
         },
         { values: percent ? (_, ticks) => ticks.map((value) => value + "%") : undefined },
       ],
@@ -354,7 +361,8 @@ function renderChart(element, payload) {
     chart(
       element,
       [Array.from({ length: 24 }, (_, i) => i), report.departures],
-      [{ label: "Забрали, шт.", stroke: "#087f72" }],
+      [{ label: "Забрали за период, шт.", fill: "#087f72", width: 0, points: { show: false },
+        paths: uPlot.paths.bars({ size: [0.8, 40] }) }],
       false,
     );
     return;

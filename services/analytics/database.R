@@ -13,7 +13,8 @@ connect_database <- function() {
 }
 
 process_chunk <- function(connection, system_id, zone, until, stale_after_s) {
-  DBI::dbWithTransaction(connection, {
+  # Досрочный return должен завершать только расчёт, чтобы DBI закрыл транзакцию.
+  aggregate_chunk <- function() {
     locked <- DBI::dbGetQuery(
       connection,
       "select pg_try_advisory_xact_lock(hashtextextended($1, 2)) as locked",
@@ -90,7 +91,8 @@ process_chunk <- function(connection, system_id, zone, until, stale_after_s) {
       params = list(jsonlite::toJSON(list(system_id = system_id), auto_unbox = TRUE))
     )
     end
-  })
+  }
+  DBI::dbWithTransaction(connection, aggregate_chunk())
 }
 
 run_rollups <- function(connection, until = Sys.time(), stale_after_s = 300) {

@@ -20,6 +20,16 @@ test_database <- function() {
     DBI::dbDisconnect(admin)
   })
   t0 <- as.POSIXct("2026-11-01 00:00:00", tz = "UTC")
+  # Ни пустая система, ни занятая блокировка не должны мешать следующей транзакции.
+  stopifnot(process_chunk(connection, system_id, "UTC", t0, 0) == t0)
+  DBI::dbWithTransaction(admin, {
+    for (key in c(2L, 4L)) {
+      DBI::dbGetQuery(admin, "select pg_advisory_xact_lock(hashtextextended($1, $2))",
+                      params = list(system_id, key))
+    }
+    stopifnot(process_chunk(connection, system_id, "UTC", t0, 0) == t0)
+    run_insights(connection, system_id, "UTC", t0, 300)
+  })
   facts <- data.frame(
     system_id = system_id, station_id = "s1", fetched_at = t0 + c(0, 300),
     reported_at = t0 + c(0, 300), observed_until = t0 + c(300, 600),
@@ -30,6 +40,7 @@ test_database <- function() {
   DBI::dbAppendTable(admin, DBI::Id(schema = "core", table = "station_status"), facts)
   end <- process_chunk(connection, system_id, "UTC", t0 + 600, 0)
   stopifnot(end == t0 + 600)
+  stopifnot(process_chunk(connection, system_id, "UTC", t0, 0) == t0)
   values <- DBI::dbGetQuery(connection, paste(
     "select resolution, bikes_seconds, observed_seconds, empty_seconds from mart.station_rollup",
     "where system_id = $1 order by resolution"

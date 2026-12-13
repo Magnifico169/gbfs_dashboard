@@ -15,14 +15,19 @@
         </p>
         <a class="button quiet" href="/demo">Открыть демо без регистрации</a>
     </div>
-    <form class="panel" action="/login" method="post"><h2>Войти в систему</h2><label>Логин<input name="username"
-                                                                                                 autocomplete="username"
-                                                                                                 required
-                                                                                                 maxlength="100"
-                                                                                                 autofocus></label><label>Пароль<input type="password"
-                                                                                                                                       name="password"
-                                                                                                                                       autocomplete="current-password"
-                                                                                                                                       required
-                                                                                                                                       maxlength="1024"></label><label>Идентификатор системы<input name="system_id"
-                                                                                                                                                                                                   maxlength="200"
-                                                                                                                                                                                                   placeholder="Например, lyft_nyc"></label>{{ tip('login-system-help', 'Укажите систему, к станциям которой у вас есть доступ. Администратор может оставить поле пустым.') }}<button type="submit">Войти →</button><p>Нет аккаунта? <a href="/register">Зарегистрироваться</a></p></form></div>{% endblock %}
+    <form class="panel" action="/login" method="post">
+        <h2>Войти в систему</h2>
+        <label for="login-username">Логин</label>
+        <input id="login-username" name="username" autocomplete="username" required maxlength="100" autofocus>
+        <label for="login-password">Пароль</label>
+        <input id="login-password" type="password" name="password" autocomplete="current-password" required maxlength="1024">
+        <div class="help-heading">
+            <label for="login-system">Идентификатор системы</label>
+            {{ tip('login-system-help', 'Введите ID в конце названия системы из списка при регистрации. Например, для «Bergen Bysykkel · Bergen, Норвегия · bergen-city-bike» введите bergen-city-bike. Администратор может оставить поле пустым.') }}
+        </div>
+        <input id="login-system" name="system_id" maxlength="200" placeholder="Например, bergen-city-bike">
+        <button type="submit">Войти →</button>
+        <p>Нет аккаунта? <a href="/register">Зарегистрироваться</a></p>
+    </form>
+</div>
+{% endblock %}

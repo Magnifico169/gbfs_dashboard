@@ -1,16 +1,25 @@
 {% from "help.html" import tip %}
 <section class="panel overview-summary">
-            <h2>Транспорт и места</h2>
-            {% include "current_load.html" %}
-            <p class="muted">{{ 'В среднем за период' if station_id else 'В среднем на наблюдаемую станцию' }}</p>
-            {% if stock %}
-            <p class="occupancy-count"><strong>{{ stock.bikes|number }}</strong> / {{ stock.places|number }}</p>
-            <meter min="0" max="{{ stock.places }}" value="{{ stock.bikes }}" aria-label="Доля занятых мест"></meter>
-            {% else %}
-            <p class="occupancy-count"><strong>{{ report.total.bikes_mean|number }}</strong></p>
-            <p class="muted">{% if report.total.bikes_mean is none %}Нет наблюдений за выбранный период.{% else %}Доступный транспорт {{ tip('places-help', 'Для доли занятых мест нужны данные о свободных местах за то же время.') }}{% endif %}</p>
-            {% endif %}
-            {% if previous_stock %}
-            <p class="muted">Период сравнения <strong>{{ previous_stock.bikes|number }} / {{ previous_stock.places|number }}</strong></p>
-            {% endif %}
-        </section>
+    <h2>Транспорт и места</h2>
+    {% include "current_load.html" %}
+    <p class="muted">
+        {% if operator_view and not station_id %}
+        Сумма по станциям в среднем за период
+        {{ tip('stock-help', 'Складываем средние значения по станциям с наблюдениями за период. Справа указана сумма доступного транспорта и свободных мест.') }}
+        {% elif station_id %}
+        В среднем за период
+        {% else %}
+        В среднем на наблюдаемую станцию
+        {% endif %}
+    </p>
+    {% if stock and stock.places %}
+    <p class="occupancy-count"><strong>{{ stock.bikes|number }}</strong> / {{ stock.places|number }}</p>
+    <meter min="0" max="{{ stock.places }}" value="{{ stock.bikes }}" aria-label="Доля занятых мест"></meter>
+    {% else %}
+    <p class="occupancy-count"><strong>{{ stock.bikes|number if stock else '—' }}</strong></p>
+    <p class="muted">{% if not stock or stock.bikes is none %}Нет наблюдений за выбранный период.{% else %}Доступный транспорт {{ tip('places-help', 'Для доли занятых мест нужны данные о свободных местах за то же время.') }}{% endif %}</p>
+    {% endif %}
+    {% if previous_stock and previous_stock.places %}
+    <p class="muted">Период сравнения <strong>{{ previous_stock.bikes|number }} / {{ previous_stock.places|number }}</strong></p>
+    {% endif %}
+</section>

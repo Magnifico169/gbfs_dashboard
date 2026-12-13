@@ -683,7 +683,7 @@ async def station_updates(
                 }
             )
             if row["station_id"] == selected and known:
-                ctx["current_load"] = current_load(samples=[(row["capacity"], bikes)])
+                ctx["current_load"] = manager_load(samples=[(row["capacity"], bikes)])
         if selected and not ctx["current_load"]:
             recent = await reads.read(
                 (system_id, "last-load", selected, ctx["access"]),
@@ -691,7 +691,7 @@ async def station_updates(
                     "last_load", system_id, selected, access=ctx["access"], report=True
                 ),
             )
-            ctx["current_load"] = current_load(
+            ctx["current_load"] = manager_load(
                 samples=[(r["places"], r["bikes"]) for r in recent],
                 observed_at=min((r["end"] for r in recent), default=None),
                 averaged=True,
@@ -755,17 +755,26 @@ async def public_demo_context(request):
     return {"system": system, "system_available": True, "access": DEMO_ACCESS, "public_demo": True}
 
 
-def current_load(samples, observed_at=None, averaged=False):
+def total_load(samples, observed_at=None):
     if not samples:
         return None
     places = [capacity for capacity, _ in samples]
     return {
-        "bikes": sum(bikes for _, bikes in samples) / len(samples),
-        "places": sum(places) / len(samples) if None not in places else None,
+        "bikes": sum(bikes for _, bikes in samples),
+        "places": sum(places) if None not in places else None,
         "stations": len(samples),
         "observed_at": observed_at,
-        "averaged": averaged,
     }
+
+
+def manager_load(samples, observed_at=None, averaged=False):
+    load = total_load(samples=samples, observed_at=observed_at)
+    if load:
+        load["bikes"] /= load["stations"]
+        if load["places"] is not None:
+            load["places"] /= load["stations"]
+        load["averaged"] = averaged
+    return load
 
 
 def operator_load(rows, station_id):
@@ -792,10 +801,10 @@ def operator_load(rows, station_id):
     oldest = (
         min((r["state"]["reported_at"] for r in candidates), default=None) if not fresh else None
     )
-    return current_load(samples=samples, observed_at=oldest)
+    return total_load(samples=samples, observed_at=oldest)
 
 
-def observed_stock(total):
+def observed_places(total):
     bikes, docks = total["bikes_mean"], total["docks_mean"]
     if (
         bikes is None
@@ -803,8 +812,20 @@ def observed_stock(total):
         or not math.isclose(total["observed_seconds"], total["docks_observed_seconds"])
     ):
         return None
-    places = bikes + docks
-    return {"bikes": bikes, "places": places} if places else None
+    return bikes + docks
+
+
+def report_stock(report, station_ids):
+    if station_ids is None:
+        total = report["total"]
+        return {"bikes": total["bikes_mean"], "places": observed_places(total=total)}
+    return total_load(
+        samples=[
+            (observed_places(total=row), row["bikes_mean"])
+            for row in report["ranking"]
+            if row["station_id"] in station_ids and row["bikes_mean"] is not None
+        ]
+    )
 
 
 def next_day_reference(start, day, zone, series):
@@ -1008,6 +1029,7 @@ async def report_context(request, ctx, station_id, start, end, preset, compare):
                 )
             ]
 
+    stock_ids = ctx["live_labels"].keys() if ctx.get("operator_view") and not station_id else None
     report_filters = {"preset": preset, "compare": str(compare).lower()}
     if not ctx.get("public_demo"):
         report_filters["system_id"] = system_id
@@ -1018,8 +1040,8 @@ async def report_context(request, ctx, station_id, start, end, preset, compare):
         report_filters=report_filters,
         previous=previous,
         chart_dates_only=chart_dates_only,
-        stock=observed_stock(total=report["total"]),
-        previous_stock=observed_stock(total=previous["total"]) if previous else None,
+        stock=report_stock(report=report, station_ids=stock_ids),
+        previous_stock=report_stock(report=previous, station_ids=stock_ids) if previous else None,
         is_demo=demo,
         periods=REPORT_PERIODS,
         station_id=station_id or "",
@@ -1039,7 +1061,7 @@ async def report_context(request, ctx, station_id, start, end, preset, compare):
     ]
     if not ctx.get("operator_view"):
         capacities = {row["station_id"]: row.get("capacity") for row in ctx["catalog"]}
-        ctx["current_load"] = current_load(
+        ctx["current_load"] = manager_load(
             samples=[
                 (capacity, capacity * row["occupancy"])
                 for row in insights
@@ -1053,7 +1075,7 @@ async def report_context(request, ctx, station_id, start, end, preset, compare):
                 (system_id, "last-load", station_id, access),
                 lambda: reads.query("last_load", system_id, station_id, access=access, report=True),
             )
-            ctx["current_load"] = current_load(
+            ctx["current_load"] = manager_load(
                 samples=[(r["places"], r["bikes"]) for r in recent],
                 observed_at=min((r["end"] for r in recent), default=None),
                 averaged=True,

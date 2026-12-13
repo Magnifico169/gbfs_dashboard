@@ -94,7 +94,7 @@ docker compose up -d --wait
 docker compose exec api python -m app.bootstrap admin
 ```
 
-Браузерный вход — [http://localhost:8000](http://localhost:8000). Укажите логин, пароль и идентификатор назначенной системы (для Citi Bike — `lyft_nyc`). После входа откроется экран вашей роли. Для обновления существующего окружения: `docker compose up -d --build --wait` (миграции до `0006`).
+Браузерный вход — [http://localhost:8000](http://localhost:8000). Укажите логин, пароль и идентификатор назначенной системы (последняя часть подписи в списке регистрации, например `bergen-city-bike` для «Bergen Bysykkel · Bergen, Норвегия · bergen-city-bike»). После входа откроется экран вашей роли. Для обновления существующего окружения: `docker compose up -d --build --wait` (миграции до `0006`).
 
 Программный вход — `POST /api/v1/auth/login`; данные требуют заголовок `Authorization: Bearer <access_token>`. Пользователи и зоны настраиваются через `/api/v1/admin`; порядок действий описан в [M3](docs/m3.md). Пробы остаются публичными. Статус приёма:
 
