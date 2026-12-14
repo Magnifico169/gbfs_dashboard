@@ -1,0 +1,9 @@
+<tr data-station-row="{{ row.station_id }}" data-checked="{{ row.state.checked_at or '' }}" data-reported="{{ row.state.reported_at or '' }}">
+    <td><a data-chart-station="{{ row.station_id }}" href="/ui/operator?{{ dict(board_filters, station_id=row.station_id, q=q, problems=problems|string|lower)|query }}#operator-chart">{{ live_labels[row.station_id] }}</a>
+        <small>{{ row.address or row.station_id }}</small></td>
+    <td>{{ row.state.bikes_available if row.state.bikes_available is defined else '—' }} / {{ row.capacity if row.get('capacity') is not none else '—' }}
+        {% if row.quality != "fresh" %}<small>Последнее известное</small>{% endif %}</td>
+    <td><span class="badge{% if not row.issue %} good{% endif %}"{% if row.badge_severity %} data-severity="{{ row.badge_severity }}"{% endif %}>{{ row.issue or 'Доступна' }}</span></td>
+    <td>{{ (row.age_seconds / 60)|round(1) if row.age_seconds is not none else '—' }} мин
+        <small>{{ row.state.reported_at|clock(system.timezone) }}</small></td>
+</tr>

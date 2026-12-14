@@ -1,0 +1,9 @@
+<section class="panel overview-summary">
+    <h2>Состояние станций</h2>
+    <dl class="overview-counts">
+        <div><dt>Транспорт к аренде</dt><dd>{{ available if fresh_count else '—' }}</dd></div>
+        <div><dt>Места для возврата</dt><dd>{{ return_slots if return_slots is not none else '—' }}</dd></div>
+        <div><dt>Станции со свежими данными</dt><dd>{{ fresh_count }} / {{ count }}</dd></div>
+    </dl>
+    <p class="muted">Проверено {{ snapshot.as_of|clock(system.timezone) }}.</p>
+</section>

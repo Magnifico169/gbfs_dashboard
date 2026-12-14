@@ -864,6 +864,7 @@ function initialize() {
     if (system && system !== streamSystem) connect(system);
   }
 }
+const operatorRefreshMs = 60_000;
 let stationUpdates;
 function stopStationUpdates() {
   if (!stationUpdates) return;
@@ -878,8 +879,6 @@ function startStationUpdates(form) {
   stopStationUpdates();
   const controller = new AbortController();
   const priority = new Set(JSON.parse(form.dataset.priorityStations));
-  const selected = JSON.parse(form.dataset.selection).station_id;
-  const operator = Boolean(form.closest("#operator-dashboard"));
   const url = new URL(form.action + "/station-updates");
   url.search = new URLSearchParams(appliedReportFilters(form));
   const active = () => form.isConnected && !controller.signal.aborted;
@@ -903,28 +902,6 @@ function startStationUpdates(form) {
     field.dispatchEvent(new Event("refresh-options"));
     if (batch.load) {
       document.querySelector("#current-load").outerHTML = batch.load;
-      if (batch.summary) {
-        const summary = document.querySelector("#station-summary");
-        summary.outerHTML = batch.summary;
-        initializeListWindows();
-      }
-    }
-    if (operator && ids.includes(selected)) {
-      const rows = new Map(batch.stations.map(row => [row.id, row]));
-      for (const link of document.querySelectorAll("#operator-stations a[data-chart-station]")) {
-        const row = rows.get(link.dataset.chartStation);
-        if (!row) continue;
-        const cells = link.closest("tr").cells;
-        cells[1].textContent = (row.bikes ?? "—") + " / " + (row.capacity ?? "—");
-        if (row.quality !== "fresh") cells[1].appendChild(document.createElement("small")).textContent = "Последнее известное";
-        const badge = cells[2].querySelector(".badge");
-        badge.textContent = row.issue || "Доступна";
-        badge.classList.toggle("good", !row.issue);
-        if (row.severity) badge.dataset.severity = row.severity; else delete badge.dataset.severity;
-        cells[3].textContent = (row.age == null ? "—" : (row.age / 60).toFixed(1)) + " мин";
-        cells[3].appendChild(document.createElement("small")).textContent = row.reported;
-      }
-      document.querySelector(".station-map")?.dispatchEvent(new CustomEvent("station-counts", { detail: batch.stations }));
     }
   }
   async function refresh(fast) {
@@ -934,7 +911,6 @@ function startStationUpdates(form) {
       if (fast) await fetchBatch([...priority]);
       else {
         const others = Array.from(form.elements.station_id.options, o => o.value).filter(id => id && !priority.has(id));
-        if (operator) document.body.dispatchEvent(new Event("refresh-board"));
         for (let i = 0; i < others.length && active(); i += 100) await fetchBatch(others.slice(i, i + 100));
       }
     } catch (error) {
@@ -943,7 +919,12 @@ function startStationUpdates(form) {
       if (fast) fastPending = false; else slowPending = false;
     }
   }
-  stationUpdates = { form, controller, fast: setInterval(() => refresh(true), 10000), slow: setInterval(() => refresh(false), 60000) };
+  stationUpdates = {
+    form,
+    controller,
+    fast: setInterval(() => refresh(true), 10_000),
+    slow: setInterval(() => refresh(false), 60_000),
+  };
   refresh(true);
 }
 let live,
@@ -968,9 +949,11 @@ function connect(system) {
     document.body.dispatchEvent(new Event("refresh-board"));
   };
   live.addEventListener("snapshot", update);
-  // HTML берётся из того же ограниченного кэша; частые дельты объединяются.
+  // Уведомления о новой версии могут приходить подряд.
+  let pending;
   live.addEventListener("delta", () => {
-    if (!lastUpdate || Date.now() - lastUpdate >= 3000) update();
+    clearTimeout(pending);
+    pending = setTimeout(update, Math.max(0, 3000 - (Date.now() - (lastUpdate || 0))));
   });
   live.addEventListener("auth_expired", () => {
     if (live !== source) return;
@@ -982,7 +965,7 @@ function connect(system) {
     source.close();
     clearTimeout(retry);
     message(
-      "Нет связи с потоком. Используется опрос каждые 30 секунд; последнее обновление: " +
+      "Нет связи с потоком. Используется опрос раз в минуту; последнее обновление: " +
         (lastUpdate
           ? new Date(lastUpdate).toLocaleTimeString("ru-RU")
           : "ещё не получено"),
@@ -1047,11 +1030,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initialize();
   const form = document.querySelector("#report-filter");
   if (form) restoreReportFilters(form);
-  polling = setInterval(() => { if (streamSystem) document.body.dispatchEvent(new Event("refresh-board")); }, 30000);
-});
-document.body.addEventListener("station-catalog-changed", () => {
-  const form = document.querySelector("#report-filter");
-  if (form) htmx.trigger(form, "refresh-report");
+  polling = setInterval(() => { if (streamSystem) document.body.dispatchEvent(new Event("refresh-board")); }, operatorRefreshMs);
 });
 let focusedFilter;
 document.body.addEventListener("htmx:afterSwap", (event) => {
@@ -1074,7 +1053,111 @@ document.body.addEventListener("htmx:historyRestore", () => {
   const form = document.querySelector("#report-filter");
   if (form) savePreference("report", appliedReportFilters(form));
 });
+function applyBoardDelta(board, patch) {
+  const panel = board.querySelector("#operator-stations");
+  if (!board.isConnected || panel.dataset.boardVersion !== patch.base) return;
+  const select = document.querySelector("#chart-station");
+  if (patch.options) {
+    const options = new Map(Array.from(select.options, option => [option.value, option]));
+    for (const id of patch.deleted) options.get(id)?.remove();
+    for (const [id, [name, address, count]] of Object.entries(patch.options)) {
+      const option = options.get(id) || new Option("", id);
+      Object.assign(option.dataset, { name, address, count });
+      option.textContent = name + " · " + count;
+      if (!option.parentNode) select.add(option);
+    }
+    const sorted = Array.from(select.options).slice(1).sort((a, b) =>
+      a.dataset.name.localeCompare(b.dataset.name, "ru"));
+    const selected = select.value;
+    select.append(...sorted);
+    select.value = selected;
+  }
+  if (patch.pagination) {
+    panel.querySelector(".section-title span").textContent = patch.matched + " найдено";
+    panel.querySelector(".pagination").outerHTML = patch.pagination;
+  }
+  for (const option of select.options) {
+    if (!Object.hasOwn(patch.counts, option.value)) continue;
+    option.dataset.count = patch.counts[option.value];
+    option.textContent = option.dataset.name + " · " + option.dataset.count;
+  }
+  select.dispatchEvent(new Event("refresh-options"));
+
+  const tbody = panel.querySelector("tbody");
+  const rows = new Map(Array.from(tbody.querySelectorAll("tr[data-station-row]"),
+    row => [row.dataset.stationRow, row]));
+  for (const [id, html] of Object.entries(patch.rows)) {
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const row = template.content.firstElementChild;
+    rows.get(id)?.replaceWith(row);
+    rows.set(id, row);
+  }
+  if (patch.order) tbody.replaceChildren(...patch.order.map(id => rows.get(id)));
+  for (const [id, row] of rows) {
+    if (Object.hasOwn(patch.times, id)) {
+      const [checked, reported, label] = patch.times[id];
+      row.dataset.checked = checked || "";
+      row.dataset.reported = reported || "";
+      row.cells[3].querySelector("small").textContent = label;
+    }
+    const measured = Math.min(Date.parse(row.dataset.checked), Date.parse(row.dataset.reported));
+    const age = Math.max(0, Date.parse(patch.as_of) - measured) / 60000;
+    row.cells[3].firstChild.textContent = (Number.isFinite(age) ? age.toFixed(1) : "—") + " мин ";
+  }
+  const mapData = board.querySelector("#map-data");
+  if (mapData && (patch.markers.length || patch.removed.length)) {
+    const markers = new Map(JSON.parse(mapData.textContent).map(row => [row.station_id, row]));
+    const rebuild = patch.removed.length || patch.markers.some(row => {
+      const prev = markers.get(row.station_id);
+      return !prev || row.lat !== prev.lat || row.lon !== prev.lon;
+    });
+    for (const id of patch.removed) markers.delete(id);
+    for (const row of patch.markers) markers.set(row.station_id, row);
+    mapData.textContent = JSON.stringify([...markers.values()]).replaceAll("<", "\\u003c");
+    const map = board.querySelector(".station-map");
+    if (rebuild) {
+      instances.get(map)?.();
+      instances.delete(map);
+      delete map.dataset.initialized;
+      map.classList.remove("map-empty");
+      map.replaceChildren();
+      drawVisualizations();
+    } else {
+      map.dispatchEvent(new CustomEvent("station-counts", {
+        detail: patch.markers.map(row => ({ ...row, id: row.station_id })),
+      }));
+    }
+  }
+  for (const [field, selector] of Object.entries({
+    overview: "#operator-board .overview-summary", summary: "#station-summary", load: "#current-load",
+    events: ".event-list", attention: "#operator-attention",
+  })) {
+    if (!patch[field]) continue;
+    const element = document.querySelector(selector);
+    if (field === "events") element.previousElementSibling?.closest(".list-size-button")?.remove();
+    element.outerHTML = patch[field];
+  }
+  panel.dataset.boardVersion = patch.version;
+  clean();
+  updateNotices();
+  initializeListWindows();
+}
+
 document.body.addEventListener("htmx:beforeSwap", (event) => {
+  const { target, xhr } = event.detail;
+  if (target?.id === "operator-board" && xhr.status === 200 &&
+      xhr.getResponseHeader("Content-Type")?.includes("application/json")) {
+    event.detail.shouldSwap = false;
+    try {
+      applyBoardDelta(target, JSON.parse(xhr.responseText));
+    } catch {
+      // После сбоя применения восстанавливаем цельный снимок при следующем запросе.
+      target.querySelector("#operator-stations")?.removeAttribute("data-board-version");
+      message("Не удалось применить изменения. Повторим при следующем обновлении.");
+    }
+    return;
+  }
   const report = ["analytics", "operator-dashboard"].includes(event.detail.target?.id);
   if (report && document.activeElement?.form?.id === "report-filter") {
     focusedFilter = document.activeElement.dataset.searchFor || document.activeElement.name;
@@ -1319,7 +1402,10 @@ document.addEventListener("click", (event) => {
     }
     return;
   }
-  if (event.target.closest("[data-reload]")) location.reload();
+  if (event.target.closest("[data-reload]")) {
+    if (document.querySelector("#operator-board")) document.body.dispatchEvent(new Event("refresh-board"));
+    else location.reload();
+  }
   if (event.target.closest("[data-print]")) {
     const details = document.querySelector("[data-report-details]");
     const wasOpen = details?.open;
@@ -1376,7 +1462,8 @@ document.body.addEventListener("htmx:configRequest", (event) => {
     parameters.system_id ||= elt.dataset.system;
   }
   if (elt.id === "operator-board") {
-    event.detail.headers["X-Station-Catalog"] = stationUpdates?.form.dataset.stationCatalog || "";
+    const version = elt.querySelector("#operator-stations")?.dataset.boardVersion;
+    if (version) event.detail.headers["X-Board-Version"] = version;
     // Опрос должен обновлять уже показанную систему, даже пока пользователь меняет фильтры.
     parameters.system_id = document.querySelector("[data-stream-system]").dataset.streamSystem;
     const url = new URL(location.href);

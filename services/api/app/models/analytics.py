@@ -2,15 +2,39 @@
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Double, Integer, Text
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Column,
+    DateTime,
+    Double,
+    Index,
+    Integer,
+    Numeric,
+    Table,
+    Text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
+
+rollup_version = Table(
+    "rollup_version",
+    Base.metadata,
+    Column("system_id", Text, primary_key=True),
+    Column("resolution", Text, primary_key=True),
+    Column("bucket_start", DateTime(timezone=True), primary_key=True),
+    Column("bucket_end", DateTime(timezone=True), primary_key=True),
+    Column("samples", BigInteger, nullable=False),
+    Column("digest", Numeric, nullable=False),
+    schema="mart",
+)
 
 
 class StationRollup(Base):
     __tablename__ = "station_rollup"
     __table_args__ = (
+        Index("ix_station_rollup_interval", "system_id", "resolution", "bucket_start"),
         CheckConstraint("resolution in ('10m', 'hour', 'day')", name="rollup_resolution"),
         {"schema": "mart"},
     )

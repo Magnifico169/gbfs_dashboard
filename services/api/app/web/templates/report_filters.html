@@ -1,6 +1,6 @@
 {% from "system_label.html" import monitoring_options, system_name %}
 <form id="report-filter" class="filters report-filters" method="get" action="{{ report_url }}"
-          {% if priority_stations %}data-station-catalog="{{ station_catalog_version|default('') }}" data-priority-stations="{{ priority_stations|tojson|forceescape }}"{% endif %}
+          {% if priority_stations %}data-priority-stations="{{ priority_stations|tojson|forceescape }}"{% endif %}
           hx-get="{{ report_url }}" hx-target="{{ report_target|default('#analytics') }}" hx-swap="outerHTML settle:0ms"
           data-selection="{{ dict(report_filters, station_id=station_id)|tojson|forceescape }}"
           data-calendar-days="{{ request.query_params.get('days', '') }}"

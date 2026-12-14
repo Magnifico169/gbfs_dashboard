@@ -137,16 +137,19 @@ def test_partition_ddl_runs_once_per_day(poller, monkeypatch):
     assert ensure.call_count == 2
 
 
-def test_poll_timeout_respects_ttl_and_system_override():
-    poller = Poller(None, None, Settings(_env_file=None, poll_timeout_s=30))
+def test_poll_timeout_respects_ttl_and_system_override(monkeypatch):
+    monkeypatch.delenv(name="POLL_TIMEOUT_S", raising=False)
+    poller = Poller(database=None, client=None, settings=Settings(_env_file=None))
     system = state()
-    now = datetime.now(UTC)
+    now = datetime.now(tz=UTC)
+    poller.schedule_next(state=system, now=now, ok=True)
+    assert system.next_due == now + timedelta(minutes=1)
     system.ttl = 600
-    poller.schedule_next(system, now, ok=True)
+    poller.schedule_next(state=system, now=now, ok=True)
     assert system.next_due == now + timedelta(seconds=600)
-    system.poll_interval_s = 60
-    poller.schedule_next(system, now, ok=False)
-    assert system.next_due == now + timedelta(seconds=60)
+    system.poll_interval_s = 75
+    poller.schedule_next(state=system, now=now, ok=False)
+    assert system.next_due == now + timedelta(seconds=75)
 
 
 def test_304_does_not_refresh_missing_or_quarantined_stations(poller):

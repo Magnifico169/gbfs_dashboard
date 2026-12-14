@@ -91,6 +91,32 @@ def test_station_batches_obey_access_and_size(auth_env):
         assert blocked.json() == {"stations": []}
 
 
+def test_operator_report_reuses_period_until_expiry_or_notification(auth_env, monkeypatch):
+    from unittest.mock import Mock
+
+    from app.services import dashboard
+
+    client, _, _, _, _ = auth_env
+    clock = Mock()
+    clock.monotonic.return_value = 100
+    monkeypatch.setattr(target=dashboard, name="time", value=clock)
+    ui_login(client=client, name="north")
+
+    def chart_end():
+        response = client.get(url="/ui/operator", headers={"X-Chart-Kind": "report"})
+        assert response.status_code == 200
+        return response.json()["report"]["end"]
+
+    initial = chart_end()
+    clock.monotonic.return_value = 129
+    assert chart_end() == initial
+    clock.monotonic.return_value = 130
+    refreshed = chart_end()
+    assert refreshed != initial
+    client.app.state.reads.invalidate(system_id=SYSTEM)
+    assert chart_end() != refreshed
+
+
 def test_operator_pages_zone_and_errors(auth_env):
     client, _, _, _, _ = auth_env
     assert client.get("/").status_code == 200

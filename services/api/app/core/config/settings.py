@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     http_user_agent: str = "gbfs-dashboard-ingest/0.1"
 
     # Приём данных
-    poll_timeout_s: int = Field(30, gt=0)
+    poll_timeout_s: int = Field(60, gt=0)
     reference_refresh_s: int = 3600
     worker_tick_s: float = 1.0
     registry_refresh_s: int = Field(86400, ge=60)
@@ -52,7 +52,7 @@ class Settings(BaseSettings):
 
     # Чтение и доставка обновлений
     stale_after_s: int = Field(300, gt=0)
-    read_cache_ttl_s: float = Field(3.0, gt=0)
+    read_cache_ttl_s: float = Field(30.0, gt=0)
     read_cache_size: int = Field(256, ge=1)
     read_concurrency: int = Field(16, ge=1)
     sse_max_clients: int = Field(2000, ge=1)

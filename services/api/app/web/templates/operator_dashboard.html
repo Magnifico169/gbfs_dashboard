@@ -2,7 +2,7 @@
 {% set report_target = '#operator-dashboard' %}
 {% set report_sync = '#station-filter:replace' %}
 {% set default_metric = 'bikes' %}
-<div id="operator-dashboard" {% if not zone_has_stations %}hx-get="{{ request.url }}" hx-trigger="every 30s" hx-target="this" hx-swap="outerHTML"{% endif %} data-system-timezone="{{ system.timezone }}">
+<div id="operator-dashboard" {% if not zone_has_stations %}hx-get="{{ request.url }}" hx-trigger="every 60s" hx-target="this" hx-swap="outerHTML"{% endif %} data-system-timezone="{{ system.timezone }}">
     <div class="heading analytics-heading">
         <h1>Обзор станций</h1>
         {% if zone_has_stations %}<span class="live-dot">Обновление в реальном времени</span>{% endif %}

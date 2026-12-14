@@ -29,6 +29,7 @@ from app.schemas.auth import Login, Register
 from app.services import auth, registration
 from app.services.access import Access
 from app.services.reporting import parse_calendar_period, parse_period
+from app.web.board import station_count
 from app.web.security import PUBLIC_DEMO_PATHS, is_browser_path
 
 router = APIRouter(include_in_schema=False)
@@ -411,6 +412,28 @@ async def operator(
     ctx = await context(request=request, principal=principal, system_id=system_id, role="operator")
     system_id = ctx["system"]["id"]
     snapshot = await request.app.state.reads.snapshot(system_id, ctx["access"])
+    boards = request.app.state.boards
+    client_version = request.headers.get("X-Board-Version")
+    patch_key = None
+    if (
+        client_version
+        and request.headers.get("HX-Request")
+        and request.headers.get("HX-Target") == "operator-board"
+        and not request.headers.get("HX-History-Restore-Request")
+        and not request.headers.get("X-Chart-Kind")
+    ):
+        # Одинаковые запросы после SSE используют один ответ в пределах снимка и зоны.
+        patch_key = (
+            system_id,
+            ctx["access"],
+            snapshot["as_of"],
+            ctx["system_available"],
+            tuple(request.query_params.multi_items()),
+            client_version,
+        )
+        cached = boards.responses.get(patch_key)
+        if cached is not None:
+            return cached
     monitoring_rows = [
         row
         for row in snapshot["stations"]
@@ -507,15 +530,6 @@ async def operator(
         ],
     )
 
-    if station_id and len(rows) > 1000:
-        ctx["station_catalog_version"] = sha256(
-            repr(
-                [
-                    (row["station_id"], row["name"], row.get("address"), row["lat"], row["lon"])
-                    for row in rows
-                ]
-            ).encode()
-        ).hexdigest()
     station = next((row for row in rows if row["station_id"] == station_id), None)
     ctx["station"] = station
     if station:
@@ -556,15 +570,13 @@ async def operator(
         "HX-History-Restore-Request"
     )
     if fragment and request.headers.get("HX-Target") != "operator-dashboard":
+        update = boards.update(ctx=ctx, client_version=client_version, templates=templates)
+        if update is not None:
+            return boards.remember(key=patch_key, response=update)
         ctx["live_fragment"] = True
-        version = ctx.get("station_catalog_version", "")
-        client_version = request.headers.get("X-Station-Catalog")
-        ctx["batch_catalog_unchanged"] = bool(version) and client_version == version
-        response = templates.TemplateResponse(request, "operator_board.html", ctx)
-        if client_version is not None and client_version != version:
-            response.headers["HX-Trigger-After-Settle"] = "station-catalog-changed"
-        return response
+        return templates.TemplateResponse(request, "operator_board.html", ctx)
 
+    boards.update(ctx=ctx, client_version=None, templates=templates)
     monitoring_ids = {row["station_id"] for row in monitoring_rows}
     if station_id and station_id not in monitoring_ids:
         raise HTTPException(404, "station_not_found")
@@ -579,9 +591,6 @@ async def operator(
             compare=compare,
         )
         ctx["catalog"] = [row for row in ctx["catalog"] if row["station_id"] in monitoring_ids]
-        ctx["priority_stations"] = priority_stations(
-            catalog=ctx["catalog"], station_id=station_id, neighbor_count=10
-        )
     template = "operator_dashboard.html" if fragment else "operator.html"
     return templates.TemplateResponse(request, template, ctx)
 
@@ -636,13 +645,7 @@ async def station_updates(
         updates = []
         for row in rows:
             state = row["state"]
-            count = "Нет свежих данных"
-            if row["quality"] == "fresh":
-                count = (
-                    f"{state['bikes_available']} шт."
-                    if state.get("is_installed") and state.get("is_renting")
-                    else "Аренда недоступна"
-                )
+            count = station_count(row=row)
             updates.append(
                 {
                     "id": row["station_id"],
@@ -741,7 +744,7 @@ def station_redirect(station_id: str, principal: User, system_id: str | None = N
 @router.get("/ui/stream")
 async def ui_stream(request: Request, principal: User, system_id: str):
     access = live_access(principal, system_id)
-    return await stream(request, system_id, access, principal)
+    return await stream(request=request, system_id=system_id, access=access, user=principal)
 
 
 async def public_demo_context(request):
@@ -902,6 +905,12 @@ async def report_context(request, ctx, station_id, start, end, preset, compare):
             anchor = await reads.read(
                 (system_id, "last-observed-bucket", access),
                 lambda: reads.query("last_observed_bucket", system_id, access=access),
+            )
+        else:
+            # Общая граница скользящих периодов сохраняет ключ отчёта до сброса кэша.
+            anchor = await reads.read(
+                key=(system_id, "report-anchor", access),
+                loader=lambda: datetime.now(tz=UTC),
             )
     elif not days and (not start or not end):
         raise ValueError("Укажите начало и конец периода")

@@ -1,0 +1,5 @@
+<div class="pagination">
+    {% if page > 1 %}<a href="/ui/operator?{{ dict(board_filters, q=q, problems=problems|string|lower, page=page-1)|query }}">Назад</a>{% endif %}
+    <span>Страница {{ page }}</span>
+    {% if page*100 < matched %}<a href="/ui/operator?{{ dict(board_filters, q=q, problems=problems|string|lower, page=page+1)|query }}">Далее</a>{% endif %}
+</div>

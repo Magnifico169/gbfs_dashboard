@@ -181,7 +181,10 @@ async def stream(request: Request, system_id: str, access: LiveAccess, user: Cur
             if time.time() >= user.exp:
                 yield encode_event("auth_expired", {"reason": "token_expired"})
                 return
-            yield hub.initial_message(snapshot, access)
+            initial = hub.initial_message(snapshot=snapshot, access=access)
+            # У HTML-клиента уже есть снимок. Передаём сигнал без повторной отправки станций.
+            ui = request.url.path.endswith("/ui/stream")
+            yield encode_event(event="snapshot", data={}) if ui else initial
             while True:
                 remaining = user.exp - time.time()
                 if remaining <= 0:
@@ -199,7 +202,10 @@ async def stream(request: Request, system_id: str, access: LiveAccess, user: Cur
                 if time.time() >= user.exp:
                     yield encode_event("auth_expired", {"reason": "token_expired"})
                     return
-                yield message
+                if ui and message.startswith("event: delta\n"):
+                    yield encode_event(event="delta", data={})
+                else:
+                    yield message
                 if "event: reset\n" in message:
                     return
         finally:

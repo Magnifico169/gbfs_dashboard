@@ -2,44 +2,30 @@
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import Float, and_, cast, func, select, true, union_all
+from sqlalchemy import and_, select, true
 
 from app.core.config.settings import get_settings
 from app.models import LoadForecast, RollupCursor, Station, StationInsight, StationRollup, System
 from app.repositories.dashboard import serialize
-from app.services.reporting import SUM_FIELDS, metrics, resolution_for, segments
-
-
-def rollup_source(system_id, station_id, start, end, resolution, timezone):
-    r = StationRollup
-    pieces = []
-    for level, left, right in segments(
-        start=start, end=end, resolution=resolution, timezone=timezone
-    ):
-        lower, upper = func.greatest(r.bucket_start, left), func.least(r.bucket_end, right)
-        duration = func.extract("epoch", upper - lower)
-        fraction = cast(duration, Float) / func.extract("epoch", r.bucket_end - r.bucket_start)
-        query = select(
-            r.station_id,
-            lower.label("bucket_start"),
-            upper.label("bucket_end"),
-            (fraction < 1).label("estimated"),
-            *[(getattr(r, field) * fraction).label(field) for field in SUM_FIELDS],
-        ).where(
-            r.system_id == system_id,
-            r.resolution == level,
-            r.bucket_end > left,
-            r.bucket_start < right,
-        )
-        if station_id:
-            query = query.where(r.station_id == station_id)
-        pieces.append(query)
-    return union_all(*pieces).subquery()
+from app.repositories.intervals import IntervalCache, ReportIntervals
+from app.services.reporting import SUM_FIELDS, metrics, resolution_for
 
 
 class ReportRepository:
-    def __init__(self, session):
+    def __init__(self, session, cache=None, access=None):
         self.session = session
+        self.cache = cache or IntervalCache()
+        self.access = access
+
+    def _intervals(self, system_id, station_id, timezone):
+        return ReportIntervals(
+            session=self.session,
+            cache=self.cache,
+            access=self.access,
+            system_id=system_id,
+            station_id=station_id,
+            timezone=timezone,
+        )
 
     def report(self, system_id, start, end, station_id=None):
         system = self.session.get(System, system_id)
@@ -57,45 +43,12 @@ class ReportRepository:
             if station is None:
                 raise LookupError("station_not_found")
         resolution = resolution_for(start, end)
-        params = {
-            "system_id": system_id,
-            "station_id": station_id,
-            "start": start,
-            "end": end,
-            "timezone": system.timezone,
-        }
-        source = rollup_source(**params, resolution=resolution)
-        sums = [func.sum(source.c[f]).label(f) for f in SUM_FIELDS]
-        series = [
-            metrics(dict(row))
-            for row in self.session.execute(
-                select(
-                    source.c.bucket_start,
-                    source.c.bucket_end,
-                    func.bool_or(source.c.estimated).label("estimated"),
-                    *sums,
-                )
-                .group_by(source.c.bucket_start, source.c.bucket_end)
-                .order_by(source.c.bucket_start)
-            ).mappings()
-        ]
-        ranking = [
-            metrics(dict(row))
-            for row in self.session.execute(
-                select(
-                    source.c.station_id, Station.name, Station.capacity, Station.region_id, *sums
-                )
-                .join(
-                    Station,
-                    and_(
-                        Station.system_id == system_id,
-                        Station.station_id == source.c.station_id,
-                        Station.valid_to.is_(None),
-                    ),
-                )
-                .group_by(source.c.station_id, Station.name, Station.capacity, Station.region_id)
-            ).mappings()
-        ]
+        intervals = self._intervals(
+            system_id=system_id, station_id=station_id, timezone=system.timezone
+        )
+        series, ranking, profile_rows, departures = intervals.aggregate(
+            start=start, end=end, resolution=resolution
+        )
         for row in ranking:
             row["per_dock"] = (
                 (row["bikes_added"] + row["bikes_removed"]) / row["capacity"]
@@ -113,10 +66,6 @@ class ReportRepository:
         insight_rows = [serialize(row) for row in insights]
         for row in insight_rows:
             row.pop("profile", None)
-        hourly = rollup_source(**params, resolution="hour") if resolution == "day" else source
-        profile_rows, departures = self.hourly_charts(
-            system_id=system_id, source=hourly, timezone=system.timezone
-        )
         now = datetime.now(UTC)
         for row in insight_rows:
             age = row.get("age_seconds")
@@ -168,38 +117,21 @@ class ReportRepository:
         }
 
     def station_buckets(self, system_id, start, end, resolution, timezone):
-        source = rollup_source(
-            system_id=system_id,
-            station_id=None,
-            start=start,
-            end=end,
-            resolution=resolution,
-            timezone=timezone,
-        )
-        rows = self.session.execute(
-            select(
-                source.c.station_id,
-                source.c.bucket_start,
-                source.c.bikes_seconds,
-                source.c.observed_seconds,
-                source.c.docks_seconds,
-                source.c.docks_observed_seconds,
-            )
-            .join(
-                Station,
-                and_(
-                    Station.system_id == system_id,
-                    Station.station_id == source.c.station_id,
-                    Station.valid_to.is_(None),
-                ),
-            )
-            .order_by(source.c.station_id, source.c.bucket_start)
-        )
+        intervals = self._intervals(system_id=system_id, station_id=None, timezone=timezone)
         stations = {}
-        for station, stamp, bikes, observed, docks, docks_observed in rows:
-            stations.setdefault(station, []).append(
-                (stamp.timestamp(), bikes, observed, docks, docks_observed)
-            )
+        for stamp, _, ratio, rows in intervals.read(start=start, end=end, resolution=resolution):
+            for row in rows:
+                if row[0] in intervals.catalog:
+                    values = dict(zip(SUM_FIELDS, row[1:], strict=True))
+                    stations.setdefault(row[0], []).append(
+                        (
+                            stamp.timestamp(),
+                            values["bikes_seconds"] * ratio,
+                            values["observed_seconds"] * ratio,
+                            values["docks_seconds"] * ratio,
+                            values["docks_observed_seconds"] * ratio,
+                        )
+                    )
         return stations
 
     def station_insights(self, system_id, station_ids):
@@ -260,46 +192,3 @@ class ReportRepository:
                 places = bikes + row.docks_seconds / row.docks_observed_seconds
             result.append({"bikes": bikes, "places": places, "end": row.bucket_end.isoformat()})
         return result
-
-    def hourly_charts(self, system_id, source, timezone):
-        local = func.timezone(timezone, source.c.bucket_start)
-        weekday = func.extract("isodow", local)
-        hour = func.extract("hour", local)
-        query = (
-            select(
-                weekday.label("weekday"),
-                hour.label("hour"),
-                func.sum(source.c.bikes_removed).label("removed"),
-                func.sum(source.c.observed_seconds).filter(Station.capacity > 0).label("weight"),
-                func.sum(source.c.bikes_seconds / func.nullif(Station.capacity, 0))
-                .filter(Station.capacity > 0)
-                .label("weighted"),
-            )
-            .outerjoin(
-                Station,
-                and_(
-                    Station.system_id == system_id,
-                    Station.station_id == source.c.station_id,
-                    Station.valid_to.is_(None),
-                ),
-            )
-            .where(source.c.observed_seconds > 0)
-            .group_by(weekday, hour)
-            .order_by(weekday, hour)
-        )
-        profile = []
-        departures = [None] * 24
-        for row in self.session.execute(query):
-            index = int(row.hour)
-            departures[index] = (departures[index] or 0) + float(row.removed or 0)
-            if row.weight:
-                profile.append(
-                    {
-                        "weekday": int(row.weekday),
-                        "hour": index,
-                        "observed_seconds": float(row.weight),
-                        "weighted": float(row.weighted),
-                        "occupancy": float(row.weighted / row.weight),
-                    }
-                )
-        return profile, departures

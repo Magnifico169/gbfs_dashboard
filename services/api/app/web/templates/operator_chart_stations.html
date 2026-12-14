@@ -3,13 +3,7 @@
     <option value="">Все станции</option>
     {% for row in chart_stations %}
         {% set name = live_labels[row.station_id] %}
-        {% if row.quality != 'fresh' %}
-            {% set count = 'Нет свежих данных' %}
-        {% elif not row.state.is_installed or not row.state.is_renting %}
-            {% set count = 'Аренда недоступна' %}
-        {% else %}
-            {% set count = row.state.bikes_available ~ ' шт.' %}
-        {% endif %}
+        {% set count = station_counts[row.station_id] %}
         <option value="{{ row.station_id }}" data-name="{{ name }}" data-count="{{ count }}"
                 data-address="{{ row.address or '' }}" {% if row.station_id == station_id %}selected{% endif %}>{{ name }} · {{ count }}</option>
     {% endfor %}

@@ -18,12 +18,14 @@ from app.services.dashboard import ReadCapacityError, ReadService
 from app.services.stream import StreamService
 from app.web import admin
 from app.web import routes as web
+from app.web.board import BoardVersions
 from app.web.security import BrowserSecurityMiddleware
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.reads = ReadService(get_database(), get_settings())
+    app.state.boards = BoardVersions()
     app.state.stream = StreamService(app.state.reads, get_settings())
     app.state.stream.start()
     try:

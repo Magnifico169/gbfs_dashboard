@@ -8,6 +8,7 @@ from collections.abc import Callable
 from app.core.config.settings import Settings
 from app.core.database import Database
 from app.repositories.dashboard import DashboardRepository
+from app.repositories.intervals import IntervalCache
 from app.repositories.reports import ReportRepository
 from app.services.access import Access
 
@@ -21,6 +22,7 @@ class ReadService:
         self.database = database
         self.reports = Database(settings, pool_size=2, max_overflow=0)
         self.settings = settings
+        self.intervals = IntervalCache()
         self.cache: OrderedDict[tuple, tuple[float, object]] = OrderedDict()
         self.pending: dict[tuple, asyncio.Task] = {}
         self.invalidated: set[tuple] = set()
@@ -67,9 +69,12 @@ class ReadService:
     def query(self, method: str, *args, access: Access, report=False):
         database = self.reports if report else self.database
         with database.session() as session:
-            access.apply(session)
+            if method in ("report", "station_buckets"):
+                # Версии и значения должны принадлежать одному снимку PostgreSQL.
+                session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+            access.apply(session=session)
             repository = (
-                ReportRepository(session)
+                ReportRepository(session=session, cache=self.intervals, access=access)
                 if method in ("report", "last_load", "station_buckets", "station_insights")
                 else DashboardRepository(session)
             )
